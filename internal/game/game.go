@@ -12,10 +12,11 @@ import (
 
 const (
 	// RunDuration is the fixed length of one raid.
-	RunDuration = 5 * time.Minute
+	RunDuration = 15 * time.Minute
 	skillEvery  = 3
 
 	monsterMoveEvery = 5
+	startingMonsters = 8
 	startingLoot     = 3
 	maxCombatDamage  = 999
 )
@@ -28,6 +29,7 @@ const (
 	screenPlaying
 	screenStudy
 	screenSettlement
+	screenCodex
 )
 
 type runOutcome string
@@ -83,7 +85,10 @@ type runState struct {
 	correctSinceSkill    int
 	awaitingSkill        bool
 	skillChoices         []Skill
+	skillCursor          int
 	question             question
+	questionSource       string
+	answerCursor         int
 	lastTerm             string
 	wrongTerms           map[string]bool
 	loot                 []string
@@ -225,37 +230,54 @@ type frameMsg time.Time
 
 // Model is the Bubble Tea model for the word raid game.
 type Model struct {
-	screen   screen
-	width    int
-	height   int
-	books    []Wordbook
-	selected int
-	mode     int
-	rng      *rand.Rand
-	now      func() time.Time
-	run      *runState
-	study    *studyState
+	screen      screen
+	width       int
+	height      int
+	books       []Wordbook
+	selected    int
+	mode        int
+	rng         *rand.Rand
+	now         func() time.Time
+	run         *runState
+	study       *studyState
+	codexTab    int
+	codexCursor int
+	codexReturn screen
 
-	reviewTerms map[string]map[string]bool
+	progress        *progressData
+	progressPath    string
+	progressWarning string
 }
 
 // NewModel creates a fresh game model. The seed controls map, monsters, and words.
 func NewModel(seed int64) Model {
 	return Model{
-		screen:      screenSelect,
-		width:       112,
-		height:      34,
-		books:       availableWordbooks(),
-		rng:         rand.New(rand.NewSource(seed)),
-		now:         time.Now,
-		reviewTerms: map[string]map[string]bool{},
+		screen:   screenSelect,
+		width:    112,
+		height:   34,
+		books:    availableWordbooks(),
+		rng:      rand.New(rand.NewSource(seed)),
+		now:      time.Now,
+		progress: newProgressData(),
 	}
 }
 
 // Run starts the full-screen Bubble Tea game.
 func Run(ctx context.Context) error {
+	model := NewModel(time.Now().UnixNano())
+	if path, err := DefaultProgressPath(); err != nil {
+		model.progressWarning = "PROGRESS PATH ERROR // " + err.Error()
+	} else {
+		loaded, err := loadProgress(path)
+		if err != nil {
+			model.progressWarning = "PROGRESS LOAD FAILED // " + err.Error()
+		} else {
+			model.progress = loaded
+			model.progressPath = path
+		}
+	}
 	program := tea.NewProgram(
-		NewModel(time.Now().UnixNano()),
+		model,
 		tea.WithAltScreen(),
 		tea.WithContext(ctx),
 	)
@@ -302,6 +324,8 @@ func (m Model) updateKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter", " ":
 			m.mode = 0
 			m.screen = screenMode
+		case "l":
+			return m.openCodex(), nil
 		case "q":
 			return m, tea.Quit
 		}
@@ -313,6 +337,8 @@ func (m Model) updateKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.mode = (m.mode + 1) % len(gameModes)
 		case "enter", " ":
 			return m.startMode()
+		case "l":
+			return m.openCodex(), nil
 		case "esc", "backspace":
 			m.screen = screenSelect
 		case "q":
@@ -333,6 +359,8 @@ func (m Model) updateKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "q":
 			return m, tea.Quit
 		}
+	case screenCodex:
+		return m.updateCodexKey(key)
 	}
 	return m, nil
 }
@@ -351,6 +379,18 @@ func (m Model) updatePlayingKey(key string) (tea.Model, tea.Cmd) {
 	if m.run.awaitingSkill {
 		index := -1
 		switch key {
+		case "up", "k":
+			if len(m.run.skillChoices) > 0 {
+				m.run.skillCursor = (m.run.skillCursor - 1 + len(m.run.skillChoices)) % len(m.run.skillChoices)
+			}
+			return m, nil
+		case "down", "j":
+			if len(m.run.skillChoices) > 0 {
+				m.run.skillCursor = (m.run.skillCursor + 1) % len(m.run.skillChoices)
+			}
+			return m, nil
+		case "enter", " ":
+			index = m.run.skillCursor
 		case "1", "a":
 			index = 0
 		case "2", "b":
@@ -359,12 +399,7 @@ func (m Model) updatePlayingKey(key string) (tea.Model, tea.Cmd) {
 			index = 2
 		}
 		if index >= 0 && index < len(m.run.skillChoices) {
-			choice := m.run.skillChoices[index]
-			choice.apply(m.run)
-			m.run.awaitingSkill = false
-			m.run.skillChoices = nil
-			m.run.correctSinceSkill = 0
-			m.run.addLog("SKILL ONLINE // " + choice.Name)
+			m.applySkill(index)
 		}
 		return m, nil
 	}
@@ -399,6 +434,14 @@ func (m Model) updateCombatKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch key {
+	case "up", "k", "left", "h":
+		m.run.answerCursor = (m.run.answerCursor + len(m.run.question.options) - 1) % len(m.run.question.options)
+		return m, nil
+	case "down", "j", "right", "l":
+		m.run.answerCursor = (m.run.answerCursor + 1) % len(m.run.question.options)
+		return m, nil
+	case "enter", " ":
+		return m.answer(m.run.answerCursor)
 	case "a", "1":
 		return m.answer(0)
 	case "b", "2":
@@ -415,6 +458,19 @@ func (m Model) updateCombatKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) applySkill(index int) {
+	if m.run == nil || index < 0 || index >= len(m.run.skillChoices) {
+		return
+	}
+	choice := m.run.skillChoices[index]
+	choice.apply(m.run)
+	m.run.awaitingSkill = false
+	m.run.skillChoices = nil
+	m.run.skillCursor = 0
+	m.run.correctSinceSkill = 0
+	m.run.addLog("SKILL ONLINE // " + choice.Name)
+}
+
 func (m *Model) togglePause() {
 	run := m.run
 	if run == nil {
@@ -428,6 +484,20 @@ func (m *Model) togglePause() {
 	}
 	run.paused = true
 	run.holdClock(now)
+}
+
+func (m *Model) saveProgress() {
+	if m.progress == nil {
+		m.progress = newProgressData()
+	}
+	if m.progressPath == "" {
+		return
+	}
+	if err := saveProgress(m.progressPath, m.progress); err != nil {
+		m.progressWarning = "PROGRESS SAVE FAILED // " + err.Error()
+		return
+	}
+	m.progressWarning = ""
 }
 
 func (r *runState) holdClock(now time.Time) {
@@ -450,6 +520,9 @@ func (r *runState) resumeClock(now time.Time) {
 
 func (m Model) startRun() (tea.Model, tea.Cmd) {
 	book := m.books[m.selected]
+	if m.progress == nil {
+		m.progress = newProgressData()
+	}
 	dungeon, err := generateDungeon(m.rng)
 	if err != nil {
 		m.screen = screenSettlement
@@ -492,6 +565,9 @@ func (m Model) spawnMonsters(run *runState) {
 		slimeKind, slimeKind,
 		skeletonKind,
 		gargoyleKind,
+		skeletonKind,
+		wardenKind,
+		wraithKind,
 	}
 	for _, kind := range kinds {
 		pos, ok := m.freeCell(run, occupied, 5)
@@ -676,6 +752,8 @@ func (m Model) beginCombat(index int) Model {
 	run.hitFlash = 0
 	run.hurtFlash = 0
 	run.addLog("ENCOUNTER // " + run.monsters[index].label())
+	m.progress.recordMonster(run.book.ID, run.monsters[index].spec().id, false, m.now())
+	m.saveProgress()
 	if run.shield {
 		run.addLog("GUARD CHARM ONLINE // 1 次答错保护")
 	}
@@ -704,6 +782,14 @@ func (m Model) correctAnswer(current question) (tea.Model, tea.Cmd) {
 	combat := run.combat
 	enemy := &combat.enemy
 
+	if m.progress == nil {
+		m.progress = newProgressData()
+	}
+	previous := m.progress.storedWord(run.book.ID, current.word.Term)
+	historicallyWeak := previous != nil && previous.Wrong > 0 && previous.Streak == 0
+	m.progress.recordAnswer(run.book.ID, current.word.Term, true, m.now())
+	m.saveProgress()
+
 	run.correct++
 	run.correctSinceSkill++
 	run.combo++
@@ -712,7 +798,7 @@ func (m Model) correctAnswer(current question) (tea.Model, tea.Cmd) {
 	damage := run.baseDamage + run.weaponBonus + run.combo*run.comboBonus
 	notes := make([]string, 0, 3)
 	impact := damageFloater{value: damage, label: "HIT", kind: floaterNormal}
-	if run.memoryBonus > 0 && run.wrongTerms[current.word.Term] {
+	if run.memoryBonus > 0 && (run.wrongTerms[current.word.Term] || historicallyWeak) {
 		damage += run.memoryBonus
 		delete(run.wrongTerms, current.word.Term)
 		notes = append(notes, fmt.Sprintf("MEMORY +%d", run.memoryBonus))
@@ -731,6 +817,17 @@ func (m Model) correctAnswer(current question) (tea.Model, tea.Cmd) {
 		notes = append(notes, "CRIT x2")
 		impact.kind = floaterCrit
 		impact.label = "CRIT"
+	}
+	if enemy.armor > 0 {
+		if run.combo >= enemy.spec().breakCombo {
+			enemy.armor = 0
+			notes = append(notes, "ARMOR BREAK")
+			run.addLog("ARMOR BREAK // 连续答对击碎了铁甲")
+		} else {
+			blocked := min(max(0, damage-1), enemy.armor)
+			damage -= blocked
+			notes = append(notes, fmt.Sprintf("ARMOR -%d", blocked))
+		}
 	}
 	if damage > maxCombatDamage {
 		notes = append(notes, fmt.Sprintf("CAP %d", maxCombatDamage))
@@ -760,6 +857,13 @@ func (m Model) correctAnswer(current question) (tea.Model, tea.Cmd) {
 	if run.lifesteal > 0 {
 		run.playerHP = min(run.playerMaxHP, run.playerHP+run.lifesteal)
 	}
+	if !killed && enemy.spec().drain > 0 {
+		drain := min(run.playerHP, enemy.spec().drain)
+		run.playerHP -= drain
+		notes = append(notes, fmt.Sprintf("DRAIN -%d", drain))
+		run.hurtFlash = 2
+		run.addLog(fmt.Sprintf("ECHO DRAIN // %s 吸走 %d HP", enemy.label(), drain))
+	}
 	suffix := ""
 	if len(notes) > 0 {
 		suffix = " [" + strings.Join(notes, " · ") + "]"
@@ -772,6 +876,9 @@ func (m Model) correctAnswer(current question) (tea.Model, tea.Cmd) {
 	if killed {
 		m.registerKill()
 		result = "TARGET DESTROYED"
+	} else if run.playerHP == 0 {
+		run.pendingDefeat = true
+		result = "SIGNAL LOST"
 	}
 	m.lockCombatResult(result, true)
 	return m, nil
@@ -839,6 +946,12 @@ func (m Model) wrongAnswer(current question) (tea.Model, tea.Cmd) {
 	combat := run.combat
 	enemy := &combat.enemy
 
+	if m.progress == nil {
+		m.progress = newProgressData()
+	}
+	m.progress.recordAnswer(run.book.ID, current.word.Term, false, m.now())
+	m.saveProgress()
+
 	run.wrong++
 	run.combo = 0
 	run.correctSinceSkill = 0
@@ -850,6 +963,10 @@ func (m Model) wrongAnswer(current question) (tea.Model, tea.Cmd) {
 			enemy.guard = 2
 		}
 		run.addLog("WARD RESET // 连续答对记录已清空")
+	}
+	if enemy.kind == wardenKind {
+		enemy.armor = enemy.spec().armor
+		run.addLog("ARMOR REFORMED // 重甲已重组")
 	}
 
 	baseCounter := enemy.counterDamage()
@@ -908,6 +1025,8 @@ func (m *Model) registerKill() {
 	enemy := run.combat.enemy
 	run.kills++
 	run.pendingKill = true
+	m.progress.recordMonster(run.book.ID, enemy.spec().id, true, m.now())
+	m.saveProgress()
 
 	drop := randomItem(m.rng, enemy.kind)
 	result := run.addItem(drop)
@@ -1069,12 +1188,16 @@ func (m *Model) nextQuestion() {
 		return
 	}
 
-	word, picked := m.pickQuestionWord()
+	word, source, picked := m.pickQuestionWord()
 	if !picked {
 		return
 	}
 	word.Term = strings.ToLower(word.Term)
 	run.lastTerm = word.Term
+	run.questionSource = source
+	run.answerCursor = 0
+	m.progress.recordSeen(run.book.ID, word, m.now())
+	m.saveProgress()
 
 	distractors := make([]string, 0, 3)
 	seen := map[string]bool{word.Meaning: true}
@@ -1106,30 +1229,51 @@ func (m *Model) nextQuestion() {
 	}
 }
 
-func (m *Model) pickQuestionWord() (Word, bool) {
+func (m *Model) pickQuestionWord() (Word, string, bool) {
 	run := m.run
 	words := run.book.Words
 	if len(words) == 0 {
-		return Word{}, false
+		return Word{}, "", false
+	}
+	if m.progress == nil {
+		m.progress = newProgressData()
 	}
 
-	if len(run.wrongTerms) > 0 && m.rng.Intn(100) < 35 {
-		review := make([]Word, 0, len(run.wrongTerms))
-		for _, word := range words {
-			if run.wrongTerms[strings.ToLower(word.Term)] {
-				review = append(review, word)
-			}
-		}
-		if len(review) > 0 {
-			return review[m.rng.Intn(len(review))], true
-		}
+	now := m.now()
+	due := m.progress.dueWords(run.book, now)
+	unseen := m.progress.unseenWords(run.book)
+	source := "REVIEW"
+	pool := words
+	switch {
+	case len(unseen) > 0 && (len(due) == 0 || m.rng.Intn(100) < 35):
+		pool = unseen
+		source = "NEW"
+	case len(due) > 0:
+		pool = due
+		source = "DUE"
+	case len(unseen) > 0:
+		pool = unseen
+		source = "NEW"
 	}
 
-	word := words[m.rng.Intn(len(words))]
-	for attempts := 0; attempts < 8 && strings.EqualFold(word.Term, run.lastTerm) && len(words) > 1; attempts++ {
-		word = words[m.rng.Intn(len(words))]
+	word := pickNonRepeat(m.rng, pool, run.lastTerm)
+	return word, source, true
+}
+
+func pickNonRepeat(rng *rand.Rand, words []Word, lastTerm string) Word {
+	if len(words) == 0 {
+		return Word{}
 	}
-	return word, true
+	candidates := make([]Word, 0, len(words))
+	for _, word := range words {
+		if !strings.EqualFold(word.Term, lastTerm) {
+			candidates = append(candidates, word)
+		}
+	}
+	if len(candidates) == 0 {
+		candidates = words
+	}
+	return candidates[rng.Intn(len(candidates))]
 }
 
 func (m *Model) offerSkills() {
@@ -1139,6 +1283,7 @@ func (m *Model) offerSkills() {
 		choices = append(choices, skillCatalog[index])
 	}
 	m.run.skillChoices = choices
+	m.run.skillCursor = 0
 	m.run.awaitingSkill = true
 }
 

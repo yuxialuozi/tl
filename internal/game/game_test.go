@@ -124,8 +124,8 @@ func TestStartRunCreatesExplorationState(t *testing.T) {
 	if model.run.playerHP != model.run.playerMaxHP {
 		t.Fatalf("player HP = %d/%d", model.run.playerHP, model.run.playerMaxHP)
 	}
-	if len(model.run.monsters) != 5 {
-		t.Fatalf("monsters = %d", len(model.run.monsters))
+	if len(model.run.monsters) != startingMonsters {
+		t.Fatalf("monsters = %d, want %d", len(model.run.monsters), startingMonsters)
 	}
 	if len(model.run.items) != startingLoot {
 		t.Fatalf("items = %d", len(model.run.items))
@@ -595,6 +595,100 @@ func TestBookSelectionOpensModeScreen(t *testing.T) {
 	}
 }
 
+func TestCombatAnswerSelectionSupportsArrowsAndEnter(t *testing.T) {
+	model := combatModel(t, slimeKind)
+	correct := model.run.question.correct
+	model.run.answerCursor = (correct + len(model.run.question.options) - 1) % len(model.run.question.options)
+
+	updated, _ := model.updateCombatKey("down")
+	model = updated.(Model)
+	if model.run.answerCursor != correct {
+		t.Fatalf("answer cursor = %d, want %d", model.run.answerCursor, correct)
+	}
+	updated, _ = model.updateCombatKey("enter")
+	model = updated.(Model)
+	if model.run.correct != 1 || !model.run.combatLocked {
+		t.Fatalf("arrow + enter did not submit: correct=%d locked=%v", model.run.correct, model.run.combatLocked)
+	}
+}
+
+func TestSkillSelectionSupportsArrowsAndEnter(t *testing.T) {
+	model := combatModel(t, slimeKind)
+	model.offerSkills()
+	want := model.run.skillChoices[1].Name
+	updated, _ := model.updatePlayingKey("down")
+	model = updated.(Model)
+	if model.run.skillCursor != 1 {
+		t.Fatalf("skill cursor = %d, want 1", model.run.skillCursor)
+	}
+	updated, _ = model.updatePlayingKey("enter")
+	model = updated.(Model)
+	if model.run.awaitingSkill {
+		t.Fatal("skill selection did not complete")
+	}
+	if !strings.Contains(strings.Join(model.run.logs, "\n"), want) {
+		t.Fatalf("skill log does not contain %q: %v", want, model.run.logs)
+	}
+}
+
+func TestWardenArmorBreaksAfterConsecutiveHits(t *testing.T) {
+	model := combatModel(t, wardenKind)
+	startHP := model.run.combat.enemy.hp
+	for hit := 1; hit <= 4; hit++ {
+		correct := model.run.question.correct
+		updated, _ := model.answer(correct)
+		model = updated.(Model)
+		if hit < 4 && model.run.combat.enemy.armor == 0 {
+			t.Fatalf("armor broke before combo 4 at hit %d", hit)
+		}
+		model = confirmCombatResult(t, model)
+		if model.run.awaitingSkill {
+			updated, _ = model.updatePlayingKey("1")
+			model = updated.(Model)
+		}
+	}
+	if model.run.combat.enemy.armor != 0 {
+		t.Fatalf("armor = %d, want 0", model.run.combat.enemy.armor)
+	}
+	if dealt := startHP - model.run.combat.enemy.hp; dealt != 102 {
+		t.Fatalf("damage after armor sequence = %d, want 102", dealt)
+	}
+}
+
+func TestWraithDrainsPlayerWhenHit(t *testing.T) {
+	model := combatModel(t, wraithKind)
+	before := model.run.playerHP
+	correct := model.run.question.correct
+	updated, _ := model.answer(correct)
+	model = updated.(Model)
+	if model.run.playerHP != before-5 {
+		t.Fatalf("player HP = %d, want %d", model.run.playerHP, before-5)
+	}
+	if !strings.Contains(strings.Join(model.run.lastNotes, " "), "DRAIN -5") {
+		t.Fatalf("last notes = %v, want drain", model.run.lastNotes)
+	}
+}
+
+func TestCodexShowsEncounteredWordsAndMonsters(t *testing.T) {
+	model := combatModel(t, slimeKind)
+	term := model.run.question.word.Term
+	correct := model.run.question.correct
+	updated, _ := model.answer(correct)
+	model = updated.(Model)
+
+	model = model.openCodex()
+	view := model.View()
+	if !strings.Contains(view, term) || !strings.Contains(view, "LEARNING") {
+		t.Fatalf("word codex missing %q or status:\n%s", term, view)
+	}
+	updated, _ = model.updateCodexKey("tab")
+	model = updated.(Model)
+	view = model.View()
+	if !strings.Contains(view, "SLIME") || !strings.Contains(view, "遭遇") {
+		t.Fatalf("monster codex missing encounter:\n%s", view)
+	}
+}
+
 func TestStudyCoversEveryWordAndCollectsMistakes(t *testing.T) {
 	model := NewModel(11)
 	model.selected = 0
@@ -689,7 +783,7 @@ func TestMonsterLootPoolsMatchDifficulty(t *testing.T) {
 		return result
 	}
 	rng := rand.New(rand.NewSource(99))
-	for _, kind := range []monsterKind{slimeKind, skeletonKind, gargoyleKind, bossKind} {
+	for _, kind := range []monsterKind{slimeKind, skeletonKind, gargoyleKind, wardenKind, wraithKind, bossKind} {
 		pool := allowed(kind)
 		for draw := 0; draw < 500; draw++ {
 			item := randomItem(rng, kind)
@@ -699,7 +793,7 @@ func TestMonsterLootPoolsMatchDifficulty(t *testing.T) {
 			if kind == slimeKind && item.rarity > rarityRare {
 				t.Fatalf("slime dropped epic %s", item.id)
 			}
-			if (kind == gargoyleKind || kind == bossKind) && item.rarity < rarityRare {
+			if (kind == gargoyleKind || kind == wardenKind || kind == wraithKind || kind == bossKind) && item.rarity < rarityRare {
 				t.Fatalf("%v dropped common %s", kind, item.id)
 			}
 		}
@@ -856,6 +950,17 @@ func TestViewsFitMinimumTerminal(t *testing.T) {
 	selectModel.width = 80
 	selectModel.height = 24
 	assertFits(t, "select", selectModel)
+	book := selectModel.books[selectModel.selected]
+	selectModel.progress.recordSeen(book.ID, book.Words[0], selectModel.now())
+	selectModel.progress.recordAnswer(book.ID, book.Words[0].Term, true, selectModel.now())
+	selectModel.progress.recordMonster(book.ID, monsterSpecs[slimeKind].id, false, selectModel.now())
+	codexModel := selectModel.openCodex()
+	assertFits(t, "word codex", codexModel)
+	codexModel.codexTab = 1
+	assertFits(t, "monster codex", codexModel)
+
+	selectModel.progressWarning = "PROGRESS LOAD FAILED // test warning"
+	assertFits(t, "select with progress warning", selectModel)
 
 	selectModel.screen = screenMode
 	assertFits(t, "mode", selectModel)

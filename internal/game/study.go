@@ -12,9 +12,9 @@ type gameMode struct {
 }
 
 var gameModes = []gameMode{
-	{Name: "RAID", Description: "5 分钟 Roguelike 词汇地牢"},
+	{Name: "RAID", Description: "15 分钟 Roguelike 词汇地牢"},
 	{Name: "STUDY", Description: "按顺序完整学习当前词书"},
-	{Name: "REVIEW", Description: "只复习标记为不认识的单词"},
+	{Name: "REVIEW", Description: "按记忆曲线复习到期与薄弱单词"},
 }
 
 type studyMode int
@@ -74,6 +74,7 @@ func (m Model) startStudy(mode studyMode) Model {
 		stage: stage,
 	}
 	m.screen = screenStudy
+	m.markStudySeen()
 	return m
 }
 
@@ -121,38 +122,44 @@ func (m *Model) markStudyWord(known bool) {
 		return
 	}
 	term := strings.ToLower(study.words[study.index].Term)
-	if m.reviewTerms == nil {
-		m.reviewTerms = map[string]map[string]bool{}
+	if m.progress == nil {
+		m.progress = newProgressData()
 	}
-	if m.reviewTerms[study.book.ID] == nil {
-		m.reviewTerms[study.book.ID] = map[string]bool{}
-	}
+	m.progress.recordAnswer(study.book.ID, term, known, m.now())
+	m.saveProgress()
 	if known {
 		study.known++
-		delete(m.reviewTerms[study.book.ID], term)
 	} else {
 		study.unknown++
-		m.reviewTerms[study.book.ID][term] = true
 	}
 
 	study.index++
 	study.stage = studyPrompt
 	if study.index >= len(study.words) {
 		study.stage = studyDone
+	} else {
+		m.markStudySeen()
 	}
 }
 
 func (m Model) reviewWords(book Wordbook) []Word {
-	terms := m.reviewTerms[book.ID]
-	words := make([]Word, 0, len(terms))
-	for _, word := range book.Words {
-		if terms[strings.ToLower(word.Term)] {
-			words = append(words, word)
-		}
+	if m.progress == nil {
+		return nil
 	}
-	return words
+	return m.progress.reviewWords(book, m.now())
 }
 
 func (m Model) reviewCount(book Wordbook) int {
-	return len(m.reviewTerms[book.ID])
+	return len(m.reviewWords(book))
+}
+
+func (m *Model) markStudySeen() {
+	if m.study == nil || m.study.index < 0 || m.study.index >= len(m.study.words) {
+		return
+	}
+	if m.progress == nil {
+		m.progress = newProgressData()
+	}
+	m.progress.recordSeen(m.study.book.ID, m.study.words[m.study.index], m.now())
+	m.saveProgress()
 }

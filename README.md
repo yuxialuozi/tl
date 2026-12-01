@@ -7,7 +7,8 @@
 - Look up a single English word and get its part of speech, a simple English definition, a Chinese meaning, and two natural examples.
 - Translate English sentences or paragraphs into Chinese, and Chinese text into English.
 - Automatically choose vocabulary mode for one English word and translation mode for everything else.
-- Study complete wordbooks or play a five-minute roguelike vocabulary raid with `tl --game`.
+- Study complete wordbooks or play a 15-minute memory-driven roguelike vocabulary raid with `tl --game`.
+- Keep long-term vocabulary progress in a local JSON file with spaced review, mastery tracking, and an in-game codex.
 - Read TOML configuration with environment variable overrides.
 - Keep normal lookup and translation output non-interactive, with no history or favorites.
 
@@ -144,11 +145,11 @@ tl --game
 
 A frozen combat frame from `tl --game`: high combo, a large damage number, the enemy's first-person scene, and the complete word card shown after answering.
 
-The game runs entirely offline in the terminal with Bubble Tea. Select a wordbook and then choose one of three modes:
+The game runs entirely offline in the terminal with Bubble Tea. Select a wordbook with the arrow keys and press `Enter`, then choose one of three modes:
 
-- **Raid**: a five-minute roguelike run through a randomly generated dungeon.
+- **Raid**: a 15-minute roguelike run through a randomly generated dungeon.
 - **Study**: go through every word in the selected wordbook in order.
-- **Review**: revisit words marked as unknown during the current `tl --game` session.
+- **Review**: revisit words that are due on the memory curve, plus recent mistakes.
 
 Wordbooks:
 
@@ -159,7 +160,15 @@ Wordbooks:
 - CET-6 advanced vocabulary.
 - TOEFL academic vocabulary.
 
-Study mode shows one word at a time. Press `Enter` or `Space` to reveal a full word card with phonetics, an English definition, the Chinese meaning, and an example. Press `1` for "still unknown" or `2` for "remembered". Unknown words are collected automatically and can be reviewed immediately after the wordbook is finished. Progress is session-scoped and does not use a database.
+Study mode shows one word at a time. Press `Enter` or `Space` to reveal a full word card with phonetics, an English definition, the Chinese meaning, and an example. Press `1` for "still unknown" or `2` for "remembered". Unknown words are collected automatically and can be reviewed immediately after the wordbook is finished.
+
+Memory progress is saved to:
+
+```text
+~/.config/tl/progress.json
+```
+
+The game creates this file automatically. It is a small JSON document rather than a database. Each answer updates the word's streak and next-review time. Correct answers use expanding intervals of roughly 10 minutes, 1 day, 3 days, 7 days, 14 days, 30 days, 60 days, 120 days, and 240 days; wrong answers return to a 2-minute relearning step. A word becomes **MASTERED** after five consecutive correct reviews. Raid questions prefer due reviews and unseen words, so repeated play gradually covers the whole wordbook while old words keep coming back.
 
 Raid gameplay:
 
@@ -167,12 +176,15 @@ Raid gameplay:
 - Walk over `?` tiles to collect weapons, accessories, consumables, and passive upgrades. Starting loot is scarce and placed away from the spawn point.
 - Monsters move once every five seconds. Walking into a monster, or letting one reach you, switches the map to a first-person encounter.
 - Answer correctly to attack. Wrong answers can trigger counterattacks, and combo damage grows with consecutive correct answers.
+- Select a battle answer with the arrow keys and press `Enter`, or use the `A-D` / `1-4` shortcuts. The three-choice skill reward also supports arrow-key selection and `Enter`.
 - Every answer freezes the action and the raid clock. The damage number stays on screen, the full word card appears, and nothing advances until you press `Enter`.
 - Killing a monster freezes on the kill and loot reveal before returning to the map. Boss defeats show the same final impact before the settlement screen.
 - Press `P` at any time to pause the clock, monster movement, and animations. Press `P` again to resume without losing raid time.
 - Open the field pack with `E`, select a consumable with the arrow keys, and press `Enter` to use it.
 - Every three correct answers offers a random three-choice upgrade from an expanded skill pool.
-- Defeat the multi-phase Boss before the five-minute timer expires.
+- Defeat the multi-phase Boss before the 15-minute timer expires.
+
+Press `L` on the wordbook or mode screen to open the codex. It records every word you have encountered, its memory state, streak, and next review time. Switch with `Tab` to see encountered monsters, their mechanics, encounter count, and kill count.
 
 Combat feedback uses adaptive colors for normal hits, critical hits, focus attacks, remembered words, bombs, healing, and enemy counters. Damage is rendered as large block digits, capped at `999` so it always fits the encounter panel. Combo surges, hit flashes, screen shake, frozen kill frames, and loot reveals provide the impact without adding audio or a heavy TUI. The palette adapts to light and dark terminals and avoids white text.
 
@@ -181,20 +193,23 @@ Monsters:
 - `s` Slime: does not counterattack.
 - `k` Skeleton: counterattacks after a wrong answer.
 - `g` Gargoyle: requires two consecutive correct answers to break its ward.
+- `W` Iron Warden: heavy armor reduces every hit until you reach a four-answer combo, then shatters.
+- `w` Echo Wraith: drains 5 HP from the player on every successful hit, but has lower health and better loot.
 - `B` Boss: gains extra wards and stronger counterattacks as its health crosses phase thresholds.
 
-Items are split into consumables, weapons, accessories, and passive effects. Each monster type has its own loot pool and rarity weights: slimes mostly drop common items, skeletons can drop rare gear, and gargoyles and the Boss are the main source of epic loot.
+Items are split into consumables, weapons, accessories, and passive effects. Each monster type has its own loot pool and rarity weights: slimes mostly drop common items, skeletons can drop rare gear, while gargoyles, Iron Wardens, Echo Wraiths, and the Boss are the main source of epic loot.
 
 Controls:
 
 ```text
-Arrows / J/K      Select a wordbook, mode, study answer, or bag item
+Arrows / J/K      Select a wordbook, mode, battle answer, skill, or bag item
 Enter / Space     Confirm; reveal a study answer
 1 / 2             Mark a studied word unknown / remembered
 Arrows / WASD     Explore the dungeon
-A-D / 1-4         Answer during combat
+A-D / 1-4         Answer during combat (shortcut)
 E / Tab           Open the field pack
 E / Esc           Close the field pack
+L                 Open the word and monster codex
 P                 Pause or resume the raid
 Enter             Confirm a result and continue
 Q                 Quit

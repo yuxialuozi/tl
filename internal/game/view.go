@@ -34,6 +34,8 @@ func (m Model) View() string {
 		return m.studyView()
 	case screenSettlement:
 		return m.settlementView()
+	case screenCodex:
+		return m.codexView()
 	default:
 		return ""
 	}
@@ -65,13 +67,18 @@ func (m Model) selectView() string {
 		bookLines = append(bookLines, line)
 	}
 	menu := panelStyle.Width(width).Render(strings.Join(bookLines, "\n"))
+	stats := m.progress.stats(m.books[m.selected], m.now())
 
-	footer := lipgloss.JoinVertical(
-		lipgloss.Left,
+	footerLines := []string{
 		"",
-		textStyle.Render("↑/↓ 或 J/K 选择词书    ENTER 选择模式    Q 退出"),
-		mutedStyle.Render("学习模式完整过词书 · 错词巩固 · 5 分钟词汇 Raid"),
-	)
+		textStyle.Render("↑/↓ 或 J/K 选择词书    ENTER 选择模式    L 图鉴    Q 退出"),
+		mutedStyle.Render(fmt.Sprintf("MEMORY  seen %d/%d · due %d · mastered %d", stats.Seen, stats.Total, stats.Due, stats.Mastered)),
+		mutedStyle.Render("完整学习 · 记忆曲线复习 · 15 分钟词汇 Raid"),
+	}
+	if m.progressWarning != "" {
+		footerLines = append(footerLines, dangerStyle.Render(clipPlain(m.progressWarning, width)))
+	}
+	footer := lipgloss.JoinVertical(lipgloss.Left, footerLines...)
 
 	return lipgloss.JoinVertical(lipgloss.Left, title, "", menu, footer)
 }
@@ -96,13 +103,13 @@ func (m Model) playingView() string {
 		footer = mutedStyle.Render(" ↑↓ / J/K 选择 · ENTER 使用 · E / ESC 关闭 · P 暂停 · Q 退出")
 	} else if m.run.awaitingSkill {
 		right = m.skillPanel(rightWidth)
-		footer = mutedStyle.Render(" 1-3 选择技能 · P 暂停 · Q 退出")
+		footer = mutedStyle.Render(" ↑↓ / J/K 选择 · ENTER 确认 · 1-3 快捷 · P 暂停 · Q 退出")
 	} else if m.run.inCombat {
 		right = m.battlePanel(rightWidth)
 		if m.run.combatLocked {
 			footer = mutedStyle.Render(" ENTER 继续 · P 暂停 · Q 退出")
 		} else {
-			footer = mutedStyle.Render(" A-D / 1-4 答题 · E 背包 · P 暂停 · Q 退出")
+			footer = mutedStyle.Render(" ↑↓ 选择 · ENTER 答题 · A-D 快捷 · E 背包 · P 暂停 · Q 退出")
 		}
 	} else {
 		footer = mutedStyle.Render(" WASD / ↑↓←→ 移动 · 碰撞怪物开战 · E 背包 · P 暂停 · Q 退出")
@@ -206,7 +213,7 @@ func (m Model) battlePanel(width int) string {
 	lines := []string{
 		accentStyle.Render("TARGET LOCK // 选择中文释义"),
 		playerHealthLine(run, 18),
-		textStyle.Render(fmt.Sprintf("COMBO %02d · %s", run.combo, weaponLabel(run))),
+		textStyle.Render(fmt.Sprintf("COMBO %02d · %s · %s", run.combo, weaponLabel(run), questionSourceLabel(run.questionSource))),
 		"",
 		wordHeaderLine(run.question.word),
 	}
@@ -230,7 +237,12 @@ func (m Model) questionLines() []string {
 	lines := []string{textStyle.Render("选择正确的中文释义"), ""}
 	labels := []string{"A", "B", "C", "D"}
 	for index, option := range run.question.options {
-		lines = append(lines, optionStyle.Render(fmt.Sprintf("[%s] %s", labels[index], option)))
+		label := fmt.Sprintf("[%s] %s", labels[index], option)
+		if index == run.answerCursor {
+			lines = append(lines, selectedStyle.Render("▶ "+label))
+		} else {
+			lines = append(lines, optionStyle.Render("  "+label))
+		}
 	}
 	return lines
 }
@@ -286,6 +298,8 @@ func (m Model) resultPanel(width int) string {
 	if run.pendingKill && run.lastLoot != "" {
 		lines = append(lines, warnStyle.Render("LOOT // "+clipPlain(run.lastLoot, max(16, width-2))))
 	}
+	entry := m.progress.storedWord(run.book.ID, word.Term)
+	lines = append(lines, mutedStyle.Render(clipPlain("SRS // "+wordStatus(entry, m.now())+" · "+dueLabel(entry, m.now()), max(16, width-2))))
 	lines = append(
 		lines,
 		"",
@@ -302,7 +316,7 @@ func (m Model) skillPanel(width int) string {
 		"",
 	}
 	lines = append(lines, m.skillLines(width)...)
-	lines = append(lines, accentStyle.Render("输入 1-3 安装模块"))
+	lines = append(lines, accentStyle.Render("↑↓ 选择 · ENTER 安装模块 · 1-3 快捷"))
 	return panelStyle.Width(width + 2).Render(strings.Join(lines, "\n"))
 }
 
@@ -313,10 +327,13 @@ func (m Model) skillLines(width int) []string {
 	}
 	for index, skill := range m.run.skillChoices {
 		descriptionWidth := max(8, width-lipgloss.Width(skill.Name)-8)
-		lines = append(
-			lines,
-			accentStyle.Render(fmt.Sprintf("[%d] %s", index+1, skill.Name))+"  "+mutedStyle.Render(clipPlain(skill.Description, descriptionWidth)),
-		)
+		choice := accentStyle.Render(fmt.Sprintf("[%d] %s", index+1, skill.Name)) + "  " + mutedStyle.Render(clipPlain(skill.Description, descriptionWidth))
+		if index == m.run.skillCursor {
+			choice = selectedStyle.Render("▶ ") + choice
+		} else {
+			choice = "  " + choice
+		}
+		lines = append(lines, choice)
 	}
 	lines = append(lines, "", "")
 	return lines
@@ -451,7 +468,7 @@ func (m Model) settlementView() string {
 		subtitle = "BOSS PURGED // SECTOR CLEARED"
 	case outcomeTimeout:
 		outcomeStyle = warnStyle
-		subtitle = "FIVE MINUTES ELAPSED // LINK CLOSED"
+		subtitle = "FIFTEEN MINUTES ELAPSED // LINK CLOSED"
 	case outcomeDefeat:
 		outcomeStyle = dangerStyle
 		subtitle = "PLAYER SIGNAL LOST"
@@ -462,6 +479,7 @@ func (m Model) settlementView() string {
 	if total > 0 {
 		accuracy = float64(run.correct) / float64(total) * 100
 	}
+	stats := m.progress.stats(run.book, m.now())
 	const boxInner = 46
 	boxTitle := "RUN COMPLETE // " + string(run.outcome)
 	lines := []string{
@@ -479,6 +497,8 @@ func (m Model) settlementView() string {
 		textStyle.Render(fmt.Sprintf("MAX COMBO    %d", run.maxCombo)),
 		textStyle.Render("WEAPON       " + weaponLabel(run)),
 		textStyle.Render(fmt.Sprintf("LOOT         %d items", len(run.loot))),
+		textStyle.Render(fmt.Sprintf("ARCHIVE      %d/%d words seen · %d mastered", stats.Seen, stats.Total, stats.Mastered)),
+		textStyle.Render(fmt.Sprintf("SRS DUE      %d words", stats.Due)),
 		textStyle.Render("ELAPSED      " + formatElapsed(run.elapsed)),
 		"",
 		mutedStyle.Render("ENTER 返回词书选择    Q 退出"),
@@ -516,6 +536,10 @@ func monsterStyle(kind monsterKind) lipgloss.Style {
 		return skeletonStyle
 	case gargoyleKind:
 		return gargoyleStyle
+	case wardenKind:
+		return wardenStyle
+	case wraithKind:
+		return wraithStyle
 	case bossKind:
 		return bossStyle
 	default:
@@ -528,9 +552,12 @@ func monsterLegend(run *runState) string {
 	for _, monster := range run.monsters {
 		counts[monster.kind]++
 	}
-	return slimeStyle.Render("s") + mutedStyle.Render(fmt.Sprintf("史莱姆x%d ", counts[slimeKind])) +
-		skeletonStyle.Render("k") + mutedStyle.Render(fmt.Sprintf("骷髅兵x%d ", counts[skeletonKind])) +
-		gargoyleStyle.Render("g") + mutedStyle.Render(fmt.Sprintf("石像鬼x%d", counts[gargoyleKind]))
+	return slimeStyle.Render(fmt.Sprintf("s%d ", counts[slimeKind])) +
+		skeletonStyle.Render(fmt.Sprintf("k%d ", counts[skeletonKind])) +
+		gargoyleStyle.Render(fmt.Sprintf("g%d ", counts[gargoyleKind])) +
+		wardenStyle.Render(fmt.Sprintf("W%d ", counts[wardenKind])) +
+		wraithStyle.Render(fmt.Sprintf("w%d ", counts[wraithKind])) +
+		bossStyle.Render(fmt.Sprintf("B%d", counts[bossKind]))
 }
 
 func inventoryLine(run *runState) string {
@@ -560,6 +587,17 @@ func weaponLabel(run *runState) string {
 		return "无"
 	}
 	return fmt.Sprintf("%s +%d", run.equippedWeapon, run.weaponBonus)
+}
+
+func questionSourceLabel(source string) string {
+	switch source {
+	case "NEW":
+		return "NEW WORD"
+	case "DUE":
+		return "DUE REVIEW"
+	default:
+		return "REVIEW"
+	}
 }
 
 func passiveSummary(run *runState) string {

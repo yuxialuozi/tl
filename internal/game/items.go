@@ -212,6 +212,14 @@ var monsterLoot = map[monsterKind]map[itemRarity][]string{
 		rarityRare: {"sharp_sword", "crit_rune", "momentum_necklace", "vitality_amulet"},
 		rarityEpic: {"flame_sword", "guard_charm"},
 	},
+	wardenKind: {
+		rarityRare: {"iron_sword", "sharp_sword", "vitality_amulet"},
+		rarityEpic: {"flame_sword", "guard_charm"},
+	},
+	wraithKind: {
+		rarityRare: {"focus_potion", "memory_ring", "vampire_fang"},
+		rarityEpic: {"flame_sword", "guard_charm"},
+	},
 	bossKind: {
 		rarityRare: {"memory_ring", "sharp_sword"},
 		rarityEpic: {"flame_sword", "guard_charm"},
@@ -222,6 +230,8 @@ var monsterRarityWeights = map[monsterKind][3]int{
 	slimeKind:    {90, 10, 0},
 	skeletonKind: {60, 40, 0},
 	gargoyleKind: {0, 75, 25},
+	wardenKind:   {0, 85, 15},
+	wraithKind:   {0, 70, 30},
 	bossKind:     {0, 25, 75},
 }
 

@@ -29,8 +29,8 @@ func (m Model) modeView() string {
 	lines = append(
 		lines,
 		"",
-		mutedStyle.Render("学习模式按原顺序覆盖整本词书；错词会自动进入巩固列表。"),
-		mutedStyle.Render("↑/↓ 或 J/K 选择    ENTER 开始    ESC 返回    Q 退出"),
+		mutedStyle.Render("学习模式按原顺序覆盖整本词书；答题会写入本地记忆曲线。"),
+		mutedStyle.Render("↑/↓ 或 J/K 选择    ENTER 开始    L 图鉴    ESC 返回    Q 退出"),
 	)
 	return panelStyle.Width(width).Render(strings.Join(lines, "\n"))
 }
@@ -56,6 +56,7 @@ func (m Model) studyView() string {
 	}
 
 	current := study.words[study.index]
+	entry := m.progress.storedWord(study.book.ID, current.Term)
 	progress := fmt.Sprintf("%d/%d", study.index+1, len(study.words))
 	lines := append([]string{}, header...)
 	lines = append(
@@ -63,7 +64,7 @@ func (m Model) studyView() string {
 		textStyle.Render("进度 ")+accentStyle.Render(progress)+textStyle.Render(fmt.Sprintf("  认识 %d  不认识 %d", study.known, study.unknown)),
 		"",
 		wordHeaderLine(current),
-		mutedStyle.Render(current.Phonetic),
+		mutedStyle.Render(current.Phonetic+"  ·  "+wordStatus(entry, m.now())+" · "+dueLabel(entry, m.now())),
 		"",
 	)
 	if study.stage == studyPrompt {

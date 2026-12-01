@@ -93,6 +93,10 @@ func shortEnemyStatus(combat *combatState) string {
 		status = fmt.Sprintf("COUNTER %d", enemy.counterDamage())
 	case gargoyleKind:
 		status = fmt.Sprintf("WARD %d/%d · HIT %d", enemy.guard, enemy.spec().guard, enemy.counterDamage())
+	case wardenKind:
+		status = fmt.Sprintf("ARMOR %d · BREAK AT COMBO %d · HIT %d", enemy.armor, enemy.spec().breakCombo, enemy.counterDamage())
+	case wraithKind:
+		status = fmt.Sprintf("DRAIN %d/HIT · HIT %d", enemy.spec().drain, enemy.counterDamage())
 	case bossKind:
 		status = fmt.Sprintf("PHASE %d/3 · WARD %d · HIT %d", enemy.phase, enemy.guard, enemy.counterDamage())
 	}
