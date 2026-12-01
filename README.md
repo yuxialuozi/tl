@@ -170,23 +170,28 @@ Memory progress is saved to:
 
 The game creates this file automatically. It is a small JSON document rather than a database. Each answer updates the word's streak and next-review time. Correct answers use expanding intervals of roughly 10 minutes, 1 day, 3 days, 7 days, 14 days, 30 days, 60 days, 120 days, and 240 days; wrong answers return to a 2-minute relearning step. A word becomes **MASTERED** after five consecutive correct reviews. Raid questions prefer due reviews and unseen words, so repeated play gradually covers the whole wordbook while old words keep coming back.
 
+Raid and Study share the same memory curve. The raid HUD shows the current `seen / due` state, and every combat answer updates the same word schedule. Finishing a raid does not reset memory progress.
+
 Raid gameplay:
 
 - Explore a randomly generated dungeon with the arrow keys or `WASD`.
 - Walk over `?` tiles to collect weapons, accessories, consumables, and passive upgrades. Starting loot is scarce and placed away from the spawn point.
 - Monsters move once every five seconds. Walking into a monster, or letting one reach you, switches the map to a first-person encounter.
 - Answer correctly to attack. Wrong answers can trigger counterattacks, and combo damage grows with consecutive correct answers.
+- Every fifth combo activates an escalating damage surge (`SURGE I`, `SURGE II`, and beyond). Correct answers also charge **Momentum**; when it reaches 100, press `F` to unleash **Lexicon Burst**, which pierces armor and wards but consumes both the full meter and the current combo. The HUD shows the exact Burst damage before you cash out, making the timing a real risk/reward decision.
 - Select a battle answer with the arrow keys and press `Enter`, or use the `A-D` / `1-4` shortcuts. The three-choice skill reward also supports arrow-key selection and `Enter`.
 - Every answer freezes the action and the raid clock. The damage number stays on screen, the full word card appears, and nothing advances until you press `Enter`.
+- A hit plays a short terminal impact sequence: hit stop, screen shake, strike sparks, the colored block damage number, and a border flash. Kills switch the enemy to `x` eyes, show `EXECUTE` with overkill damage, and reveal colored loot. Critical, memory, focus, bomb, heal, counter, Burst, and execution hits each use their own color.
 - Killing a monster freezes on the kill and loot reveal before returning to the map. Boss defeats show the same final impact before the settlement screen.
 - Press `P` at any time to pause the clock, monster movement, and animations. Press `P` again to resume without losing raid time.
 - Open the field pack with `E`, select a consumable with the arrow keys, and press `Enter` to use it.
 - Every three correct answers offers a random three-choice upgrade from an expanded skill pool.
 - Defeat the multi-phase Boss before the 15-minute timer expires.
+- When the timer ends, the Boss dies, or the player falls, the settlement screen shows per-wordbook wins and losses. Press `Enter` or `R` to replay the same wordbook immediately with a fresh dungeon, or press `Esc` to return to wordbook selection. Win/loss records are saved with the memory progress.
 
 Press `L` on the wordbook or mode screen to open the codex. It records every word you have encountered, its memory state, streak, and next review time. Switch with `Tab` to see encountered monsters, their mechanics, encounter count, and kill count.
 
-Combat feedback uses adaptive colors for normal hits, critical hits, focus attacks, remembered words, bombs, healing, and enemy counters. Damage is rendered as large block digits, capped at `999` so it always fits the encounter panel. Combo surges, hit flashes, screen shake, frozen kill frames, and loot reveals provide the impact without adding audio or a heavy TUI. The palette adapts to light and dark terminals and avoids white text.
+Combat feedback uses adaptive colors for normal hits, critical hits, focus attacks, remembered words, bombs, healing, and enemy counters. Damage is rendered as large block digits, capped at `999` so it always fits the encounter panel. Combo ranks escalate from `FLOW` to `SURGE`, `OVERDRIVE`, and `LEXICAL STORM`. Combo surges, hit-stop frames, screen shake, frozen kill frames, execution/overkill callouts, and loot reveals provide the impact without adding audio or a heavy TUI. The settlement screen reports the run's best hit. The palette adapts to light and dark terminals and avoids white text.
 
 Monsters:
 
@@ -207,11 +212,14 @@ Enter / Space     Confirm; reveal a study answer
 1 / 2             Mark a studied word unknown / remembered
 Arrows / WASD     Explore the dungeon
 A-D / 1-4         Answer during combat (shortcut)
+F                 Unleash Lexicon Burst when Momentum is full
 E / Tab           Open the field pack
 E / Esc           Close the field pack
 L                 Open the word and monster codex
 P                 Pause or resume the raid
 Enter             Confirm a result and continue
+Enter / R         Replay the same wordbook from the settlement screen
+Esc               Return to wordbook selection from settlement or codex
 Q                 Quit
 ```
 

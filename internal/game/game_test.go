@@ -1,6 +1,7 @@
 package game
 
 import (
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
@@ -182,6 +183,144 @@ func TestCorrectAnswerDamagesMonster(t *testing.T) {
 	}
 	if attacked.run.correct != 1 || attacked.run.combo != 1 || attacked.run.maxCombo != 1 {
 		t.Fatalf("stats = correct:%d combo:%d max:%d", attacked.run.correct, attacked.run.combo, attacked.run.maxCombo)
+	}
+}
+
+func TestRaidAnswersUpdatePersistentMemoryCurve(t *testing.T) {
+	model := combatModel(t, slimeKind)
+	word := model.run.question.word
+	correct := model.run.question.correct
+	updated, _ := model.answer(correct)
+	model = updated.(Model)
+
+	entry := model.progress.storedWord(model.run.book.ID, word.Term)
+	if entry == nil || entry.Seen != 1 || entry.Correct != 1 || entry.Streak != 1 {
+		t.Fatalf("raid answer memory entry = %+v", entry)
+	}
+	if !entry.Due.After(model.now()) {
+		t.Fatalf("raid answer due = %v, want future review", entry.Due)
+	}
+}
+
+func TestComboSurgeAndMomentumBuild(t *testing.T) {
+	model := combatModel(t, slimeKind)
+	model.run.combo = 4
+	beforeHP := model.run.combat.enemy.hp
+	correct := model.run.question.correct
+	updated, _ := model.answer(correct)
+	model = updated.(Model)
+
+	if dealt := beforeHP - model.run.combat.enemy.hp; dealt != 49 {
+		t.Fatalf("combo surge damage = %d, want 49", dealt)
+	}
+	if model.run.momentum != 28 {
+		t.Fatalf("momentum = %d, want 28", model.run.momentum)
+	}
+	if !strings.Contains(strings.Join(model.run.lastNotes, " "), "SURGE +10") {
+		t.Fatalf("last notes = %v, want surge", model.run.lastNotes)
+	}
+}
+
+func TestComboSurgeEscalatesAtHigherTiers(t *testing.T) {
+	model := combatModel(t, bossKind)
+	model.run.combo = 9
+	beforeHP := model.run.combat.enemy.hp
+	correct := model.run.question.correct
+	updated, _ := model.answer(correct)
+	model = updated.(Model)
+
+	if dealt := beforeHP - model.run.combat.enemy.hp; dealt != 84 {
+		t.Fatalf("tier-two surge damage = %d, want 84", dealt)
+	}
+	if model.run.comboFlash == 0 {
+		t.Fatal("surge milestone did not trigger combo feedback")
+	}
+}
+
+func TestBurstPreviewMatchesActualDamage(t *testing.T) {
+	model := combatModel(t, bossKind)
+	model.run.momentum = maxMomentum
+	model.run.combo = 4
+	preview := burstDamage(model.run)
+	if !strings.Contains(model.View(), fmt.Sprintf("[F] %d", preview)) {
+		t.Fatalf("combat HUD did not expose burst preview:\n%s", model.View())
+	}
+	beforeHP := model.run.combat.enemy.hp
+	updated, _ := model.updateCombatKey("f")
+	model = updated.(Model)
+
+	if dealt := beforeHP - model.run.combat.enemy.hp; dealt != preview {
+		t.Fatalf("burst dealt %d, preview showed %d", dealt, preview)
+	}
+}
+
+func TestKillImpactShowsExecutionAnimation(t *testing.T) {
+	model := combatModel(t, slimeKind)
+	model.run.combat.enemy.hp = 1
+	correct := model.run.question.correct
+	updated, _ := model.answer(correct)
+	model = updated.(Model)
+
+	floater, ok := model.run.latestFloater()
+	if !ok || floater.kind != floaterKill || floater.label != "EXECUTE" {
+		t.Fatalf("kill floater = %+v", floater)
+	}
+	if model.run.bestHit <= 0 || !model.run.pendingKill {
+		t.Fatalf("best hit = %d, pending kill = %v", model.run.bestHit, model.run.pendingKill)
+	}
+	for i := 0; i < 5; i++ {
+		updated, _ = model.updateFrame()
+		model = updated.(Model)
+	}
+	if model.run.impactTicks != 5 {
+		t.Fatalf("impact ticks = %d, want 5", model.run.impactTicks)
+	}
+	if !strings.Contains(model.View(), "TARGET ERASED") {
+		t.Fatalf("execution view missing target-erased feedback:\n%s", model.View())
+	}
+	model = confirmCombatResult(t, model)
+	if model.run.impactTicks != 0 || model.run.floaters != nil {
+		t.Fatal("impact animation did not clear after confirmation")
+	}
+}
+
+func TestLexiconBurstPiercesWardAndConsumesCombo(t *testing.T) {
+	model := combatModel(t, gargoyleKind)
+	model.run.momentum = maxMomentum
+	model.run.combo = 5
+	beforeHP := model.run.combat.enemy.hp
+	updated, _ := model.updateCombatKey("f")
+	model = updated.(Model)
+
+	if !model.run.combatLocked || model.run.lastResult != "LEXICON BURST" {
+		t.Fatalf("burst result = %q locked=%v", model.run.lastResult, model.run.combatLocked)
+	}
+	if dealt := beforeHP - model.run.combat.enemy.hp; dealt != 82 {
+		t.Fatalf("burst damage = %d, want 82", dealt)
+	}
+	if model.run.combat.enemy.guard != 0 || model.run.combat.enemy.armor != 0 {
+		t.Fatalf("burst did not pierce defenses: guard=%d armor=%d", model.run.combat.enemy.guard, model.run.combat.enemy.armor)
+	}
+	if model.run.momentum != 0 || model.run.combo != 0 || model.run.bursts != 1 {
+		t.Fatalf("burst resources = momentum:%d combo:%d bursts:%d", model.run.momentum, model.run.combo, model.run.bursts)
+	}
+	floater, ok := model.run.latestFloater()
+	if !ok || floater.kind != floaterBurst || floater.value != 82 {
+		t.Fatalf("burst floater = %+v", floater)
+	}
+}
+
+func TestLexiconBurstRequiresFullMomentum(t *testing.T) {
+	model := combatModel(t, skeletonKind)
+	model.run.momentum = maxMomentum - 1
+	beforeHP := model.run.combat.enemy.hp
+	updated, _ := model.updateCombatKey("f")
+	model = updated.(Model)
+	if model.run.combat.enemy.hp != beforeHP || model.run.combatLocked {
+		t.Fatal("burst fired without full momentum")
+	}
+	if !strings.Contains(strings.Join(model.run.logs, "\n"), "能量不足") {
+		t.Fatalf("missing burst warning: %v", model.run.logs)
 	}
 }
 
@@ -486,6 +625,67 @@ func TestTimerExpirySettlesRun(t *testing.T) {
 	}
 	if settled.run.remaining != 0 {
 		t.Fatalf("remaining = %v", settled.run.remaining)
+	}
+}
+
+func TestSettlementRecordsResultAndReplaysSameWordbook(t *testing.T) {
+	model := startedModel(t)
+	bookID := model.run.book.ID
+	model.selected = len(model.books) - 1
+	model.settle(outcomeVictory)
+	history := model.progress.history(bookID)
+	if history.Raids != 1 || history.Victories != 1 || history.Defeats != 0 || history.LastOutcome != outcomeVictory {
+		t.Fatalf("history = %+v", history)
+	}
+
+	model.settle(outcomeVictory)
+	history = model.progress.history(bookID)
+	if history.Raids != 1 || history.Victories != 1 {
+		t.Fatalf("duplicate settle changed history: %+v", history)
+	}
+
+	updated, _ := model.replayRun()
+	replayed := updated.(Model)
+	if replayed.screen != screenPlaying || replayed.run == nil {
+		t.Fatalf("screen = %d, run = %+v", replayed.screen, replayed.run)
+	}
+	if replayed.run.book.ID != bookID {
+		t.Fatalf("replayed book = %q, want %q", replayed.run.book.ID, bookID)
+	}
+	if replayed.run.remaining != RunDuration || replayed.run.settled {
+		t.Fatalf("replay state remaining=%v settled=%v", replayed.run.remaining, replayed.run.settled)
+	}
+	if got := replayed.progress.history(bookID); got.Raids != 1 || got.Victories != 1 {
+		t.Fatalf("replay lost record: %+v", got)
+	}
+}
+
+func TestSettlementEnterReplaysAndEscapeReturnsToBooks(t *testing.T) {
+	model := startedModel(t)
+	bookID := model.run.book.ID
+	model.settle(outcomeDefeat)
+	updated, _ := model.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
+	replayed := updated.(Model)
+	if replayed.screen != screenPlaying || replayed.run == nil || replayed.run.book.ID != bookID {
+		t.Fatalf("enter replay state = screen:%d run:%+v", replayed.screen, replayed.run)
+	}
+
+	replayed.run.settled = true
+	replayed.screen = screenSettlement
+	updated, _ = replayed.updateKey(tea.KeyMsg{Type: tea.KeyEsc})
+	back := updated.(Model)
+	if back.screen != screenSelect || back.run != nil {
+		t.Fatalf("escape state = screen:%d run:%+v", back.screen, back.run)
+	}
+}
+
+func TestTimeoutCountsAsBookDefeat(t *testing.T) {
+	model := startedModel(t)
+	bookID := model.run.book.ID
+	model.settle(outcomeTimeout)
+	history := model.progress.history(bookID)
+	if history.Defeats != 1 || history.Victories != 0 || history.LastOutcome != outcomeTimeout {
+		t.Fatalf("timeout history = %+v", history)
 	}
 }
 
@@ -982,6 +1182,22 @@ func TestViewsFitMinimumTerminal(t *testing.T) {
 	combat.height = 24
 	combat.run.addFloater(88, "CRIT", floaterCrit)
 	assertFits(t, "combat", combat)
+	combat.run.floaters = nil
+	combat.run.momentum = maxMomentum
+	combat.run.combo = 15
+	assertFits(t, "combat with charged burst", combat)
+
+	burst := combatModel(t, wardenKind)
+	burst.width = 80
+	burst.height = 24
+	burst.run.momentum = maxMomentum
+	burst.run.combo = 6
+	updated, _ := burst.updateCombatKey("f")
+	burst = updated.(Model)
+	assertFits(t, "burst result", burst)
+	if !strings.Contains(burst.View(), "LEXICON BURST") {
+		t.Fatalf("burst view missing feedback:\n%s", burst.View())
+	}
 
 	combat.run.inventory["bomb"] = 1
 	combat.run.bagOpen = true
@@ -1004,4 +1220,8 @@ func TestViewsFitMinimumTerminal(t *testing.T) {
 	combat.screen = screenSettlement
 	combat.run.outcome = outcomeVictory
 	assertFits(t, "settlement", combat)
+	settlementView := combat.View()
+	if !strings.Contains(settlementView, "再来一轮") || !strings.Contains(settlementView, "BOOK RECORD") {
+		t.Fatalf("settlement missing replay or record:\n%s", settlementView)
+	}
 }

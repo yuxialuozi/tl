@@ -19,6 +19,8 @@ func TestProgressSaveLoadAndIntervals(t *testing.T) {
 	if want := now.Add(reviewIntervals[0]); !entry.Due.Equal(want) {
 		t.Fatalf("due = %v, want %v", entry.Due, want)
 	}
+	progress.recordRun("cet4", outcomeVictory, now)
+	progress.recordRun("cet4", outcomeTimeout, now.Add(time.Minute))
 
 	path := filepath.Join(t.TempDir(), "tl", "progress.json")
 	if err := saveProgress(path, progress); err != nil {
@@ -31,6 +33,10 @@ func TestProgressSaveLoadAndIntervals(t *testing.T) {
 	loadedEntry := loaded.storedWord("cet4", "memory")
 	if loadedEntry == nil || loadedEntry.Correct != 1 || loadedEntry.Streak != 1 {
 		t.Fatalf("loaded entry = %+v", loadedEntry)
+	}
+	history := loaded.history("cet4")
+	if history.Raids != 2 || history.Victories != 1 || history.Defeats != 1 || history.LastOutcome != outcomeTimeout {
+		t.Fatalf("loaded history = %+v", history)
 	}
 	info, err := os.Stat(path)
 	if err != nil {

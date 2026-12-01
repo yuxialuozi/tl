@@ -31,8 +31,13 @@ type progressData struct {
 }
 
 type bookProgress struct {
-	Words    map[string]*wordProgress    `json:"words"`
-	Monsters map[string]*monsterProgress `json:"monsters"`
+	Words       map[string]*wordProgress    `json:"words"`
+	Monsters    map[string]*monsterProgress `json:"monsters"`
+	Raids       int                         `json:"raids"`
+	Victories   int                         `json:"victories"`
+	Defeats     int                         `json:"defeats"`
+	LastOutcome string                      `json:"last_outcome"`
+	LastPlayed  time.Time                   `json:"last_played"`
 }
 
 type wordProgress struct {
@@ -59,6 +64,14 @@ type bookStats struct {
 	Seen     int
 	Due      int
 	Mastered int
+}
+
+type runHistory struct {
+	Raids       int
+	Victories   int
+	Defeats     int
+	LastOutcome runOutcome
+	LastPlayed  time.Time
 }
 
 func newProgressData() *progressData {
@@ -246,6 +259,38 @@ func (p *progressData) recordMonster(bookID, monsterID string, kill bool, now ti
 	entry.LastSeen = now
 	if kill {
 		entry.Kills++
+	}
+}
+
+func (p *progressData) recordRun(bookID string, outcome runOutcome, now time.Time) {
+	if p == nil {
+		return
+	}
+	book := p.book(bookID)
+	book.Raids++
+	if outcome == outcomeVictory {
+		book.Victories++
+	} else {
+		book.Defeats++
+	}
+	book.LastOutcome = string(outcome)
+	book.LastPlayed = now
+}
+
+func (p *progressData) history(bookID string) runHistory {
+	if p == nil || p.Books == nil {
+		return runHistory{}
+	}
+	book := p.Books[bookID]
+	if book == nil {
+		return runHistory{}
+	}
+	return runHistory{
+		Raids:       book.Raids,
+		Victories:   book.Victories,
+		Defeats:     book.Defeats,
+		LastOutcome: runOutcome(book.LastOutcome),
+		LastPlayed:  book.LastPlayed,
 	}
 }
 

@@ -17,6 +17,8 @@ const (
 	floaterBomb
 	floaterHeal
 	floaterCounter
+	floaterBurst
+	floaterKill
 	floaterStatus
 )
 
@@ -129,6 +131,10 @@ func floaterStyle(kind floaterKind) lipgloss.Style {
 		return healStyle
 	case floaterCounter:
 		return counterStyle
+	case floaterBurst:
+		return burstStyle
+	case floaterKill:
+		return executeStyle
 	case floaterStatus:
 		return accentStyle
 	default:
@@ -161,8 +167,13 @@ func renderImpact(floater damageFloater) []string {
 	}
 
 	lines := []string{style.Render(floaterCaption(floater))}
+	prefix := ""
+	switch floater.kind {
+	case floaterCrit, floaterBurst, floaterKill:
+		prefix = "✦ "
+	}
 	for _, row := range blockNumber(value, 2) {
-		lines = append(lines, style.Render(row))
+		lines = append(lines, style.Render(prefix+row))
 	}
 	return lines
 }
@@ -189,7 +200,7 @@ func blockNumber(value, scale int) []string {
 
 func renderFloaterFeed(run *runState) string {
 	if run.combatLocked {
-		return accentStyle.Render("ENTER TO CONTINUE")
+		return impactFeed(run)
 	}
 	if len(run.floaters) <= 1 {
 		return mutedStyle.Render("AWAITING IMPACT")
@@ -211,4 +222,40 @@ func renderFloaterFeed(run *runState) string {
 		return mutedStyle.Render("AWAITING IMPACT")
 	}
 	return strings.Join(parts, mutedStyle.Render("  "))
+}
+
+func impactFeed(run *runState) string {
+	floater, ok := run.latestFloater()
+	if !ok {
+		return accentStyle.Render("ENTER TO CONTINUE")
+	}
+	style := floaterStyle(floater.kind)
+	switch {
+	case run.pendingKill && run.impactTicks >= 4:
+		return executeStyle.Render("✦ TARGET ERASED // ENTER ✦")
+	case run.impactTicks < 3:
+		return style.Render("▰▰▰ HIT STOP ▰▰▰")
+	case run.impactTicks < 7:
+		return style.Render("╱╱╱ STRIKE ╲╲╲")
+	case run.impactTicks < 11:
+		return style.Render("✦ SHOCKWAVE ✦")
+	default:
+		return accentStyle.Render("ENTER TO CONTINUE")
+	}
+}
+
+func impactShake(run *runState) string {
+	if !run.combatLocked || run.impactTicks >= 12 {
+		return ""
+	}
+	offsets := []string{" ", "  ", "", " ", ""}
+	return offsets[run.impactTicks%len(offsets)]
+}
+
+func impactSparks(run *runState) string {
+	if !run.combatLocked || run.impactTicks >= 14 {
+		return ""
+	}
+	sparks := []string{"   ✦", "  ✧", " ✦ ✧", "  ✦", " ✧", ""}
+	return sparks[run.impactTicks%len(sparks)]
 }

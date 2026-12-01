@@ -7,10 +7,12 @@ import (
 
 func (m Model) modeView() string {
 	book := m.books[m.selected]
+	history := m.progress.history(book.ID)
 	width := min(76, max(62, m.width-8))
 	lines := []string{
 		accentStyle.Render("SELECT MODE // 选择学习方式"),
 		textStyle.Render("ARCHIVE  ") + titleStyle.Render(book.Name) + mutedStyle.Render(fmt.Sprintf("  (%d WORDS)", len(book.Words))),
+		textStyle.Render(fmt.Sprintf("RECORD   %dW / %dL   LAST %s", history.Victories, history.Defeats, lastOutcomeLabel(history.LastOutcome))),
 		"",
 	}
 	for index, mode := range gameModes {

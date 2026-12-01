@@ -19,6 +19,9 @@ const (
 	startingMonsters = 8
 	startingLoot     = 3
 	maxCombatDamage  = 999
+	maxMomentum      = 100
+	maxImpactTicks   = 24
+	comboSurgeEvery  = 5
 )
 
 type screen int
@@ -69,10 +72,19 @@ type runState struct {
 	critChance       int
 	memoryBonus      int
 	counterReduction int
+	momentum         int
+	momentumGain     int
+	burstBonus       int
+	bursts           int
+	burstFlash       int
+	impactTicks      int
+	comboFlash       int
+	bestHit          int
 
 	shield     bool
 	guardCharm bool
 	memoryRing bool
+	settled    bool
 
 	equippedWeapon       string
 	equippedWeaponDamage int
@@ -223,6 +235,42 @@ var skillCatalog = []Skill{
 			r.critChance = min(80, r.critChance+5)
 		},
 	},
+	{
+		Name:        "GLASS CANNON",
+		Description: "基础攻击 +14，但最大生命 -20",
+		apply: func(r *runState) {
+			r.baseDamage += 14
+			r.playerMaxHP = max(25, r.playerMaxHP-20)
+			r.playerHP = min(r.playerHP, r.playerMaxHP)
+		},
+	},
+	{
+		Name:        "BURST CAPACITOR",
+		Description: "Lexicon Burst 伤害 +35，但最大生命 -10",
+		apply: func(r *runState) {
+			r.burstBonus += 35
+			r.playerMaxHP = max(25, r.playerMaxHP-10)
+			r.playerHP = min(r.playerHP, r.playerMaxHP)
+		},
+	},
+	{
+		Name:        "MOMENTUM REACTOR",
+		Description: "每次答对额外积攒 8 爆发能量，但最大生命 -10",
+		apply: func(r *runState) {
+			r.momentumGain += 8
+			r.playerMaxHP = max(25, r.playerMaxHP-10)
+			r.playerHP = min(r.playerHP, r.playerMaxHP)
+		},
+	},
+	{
+		Name:        "BLOOD DEBT",
+		Description: "每次答对恢复 6 HP，但最大生命 -15",
+		apply: func(r *runState) {
+			r.lifesteal += 6
+			r.playerMaxHP = max(25, r.playerMaxHP-15)
+			r.playerHP = min(r.playerHP, r.playerMaxHP)
+		},
+	},
 }
 
 type tickMsg time.Time
@@ -354,6 +402,8 @@ func (m Model) updateKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case screenSettlement:
 		switch key {
 		case "enter", "r", " ":
+			return m.replayRun()
+		case "esc", "backspace":
 			m.screen = screenSelect
 			m.run = nil
 		case "q":
@@ -442,6 +492,8 @@ func (m Model) updateCombatKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter", " ":
 		return m.answer(m.run.answerCursor)
+	case "f":
+		return m.useBurst()
 	case "a", "1":
 		return m.answer(0)
 	case "b", "2":
@@ -456,6 +508,68 @@ func (m Model) updateCombatKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+func (m Model) useBurst() (tea.Model, tea.Cmd) {
+	run := m.run
+	if run == nil || run.combat == nil || run.combatLocked || run.paused || run.awaitingSkill || run.bagOpen {
+		return m, nil
+	}
+	if run.momentum < maxMomentum {
+		run.addLog(fmt.Sprintf("BURST // 能量不足 %d/%d", run.momentum, maxMomentum))
+		return m, nil
+	}
+
+	enemy := &run.combat.enemy
+	combo := run.combo
+	damage := burstDamage(run)
+	notes := []string{fmt.Sprintf("COMBO x%d", combo), "PIERCE"}
+	if run.burstBonus > 0 {
+		notes = append(notes, fmt.Sprintf("CAPACITOR +%d", run.burstBonus))
+	}
+
+	enemy.guard = 0
+	enemy.armor = 0
+	run.momentum = 0
+	run.combo = 0
+	run.bursts++
+	run.burstFlash = 8
+	run.hitFlash = 8
+
+	hpBefore := enemy.hp
+	killed := m.damageEnemy(damage)
+	run.bestHit = max(run.bestHit, damage)
+	kind := floaterBurst
+	label := "LEXICON BURST"
+	if killed {
+		kind = floaterKill
+		label = "ANNIHILATION"
+		notes = append(notes, fmt.Sprintf("OVERKILL %d", max(0, damage-hpBefore)))
+	}
+	run.addFloater(damage, label, kind)
+	run.addLog(fmt.Sprintf("LEXICON BURST // %s -%d HP [%s]", enemy.label(), damage, strings.Join(notes, " · ")))
+	run.lastNotes = notes
+	run.advanceOnUnlock = true
+	result := "LEXICON BURST"
+	if killed {
+		m.registerKill()
+		result = "BURST EXECUTION"
+	}
+	m.lockCombatResult(result, true)
+	return m, nil
+}
+
+func burstDamage(run *runState) int {
+	damage := 30 + run.baseDamage/2 + run.combo*8 + run.burstBonus
+	return min(maxCombatDamage, max(1, damage))
+}
+
+func surgeBonus(combo int) int {
+	tier := combo / comboSurgeEvery
+	if tier <= 0 {
+		return 0
+	}
+	return 10 * tier * (tier + 1) / 2
 }
 
 func (m *Model) applySkill(index int) {
@@ -628,8 +742,14 @@ func (m Model) updateFrame() (tea.Model, tea.Cmd) {
 	if m.run.paused {
 		return m, frameCmd()
 	}
+	if m.run.combatLocked {
+		m.run.impactTicks = min(maxImpactTicks, m.run.impactTicks+1)
+		return m, frameCmd()
+	}
 	m.run.hitFlash = max(0, m.run.hitFlash-1)
 	m.run.hurtFlash = max(0, m.run.hurtFlash-1)
+	m.run.burstFlash = max(0, m.run.burstFlash-1)
+	m.run.comboFlash = max(0, m.run.comboFlash-1)
 	return m, frameCmd()
 }
 
@@ -751,6 +871,9 @@ func (m Model) beginCombat(index int) Model {
 	run.floaters = nil
 	run.hitFlash = 0
 	run.hurtFlash = 0
+	run.burstFlash = 0
+	run.impactTicks = 0
+	run.comboFlash = 0
 	run.addLog("ENCOUNTER // " + run.monsters[index].label())
 	m.progress.recordMonster(run.book.ID, run.monsters[index].spec().id, false, m.now())
 	m.saveProgress()
@@ -794,10 +917,24 @@ func (m Model) correctAnswer(current question) (tea.Model, tea.Cmd) {
 	run.correctSinceSkill++
 	run.combo++
 	run.maxCombo = max(run.maxCombo, run.combo)
+	previousMomentum := run.momentum
+	momentumGain := 18 + run.combo*2 + run.momentumGain
+	run.momentum = min(maxMomentum, run.momentum+momentumGain)
+	if previousMomentum < maxMomentum && run.momentum >= maxMomentum {
+		run.addLog("MOMENTUM FULL // F 释放 LEXICON BURST")
+	}
+	if run.combo%comboSurgeEvery == 0 {
+		run.comboFlash = 12
+		run.addLog(fmt.Sprintf("SURGE %s // 连击伤害阶梯提升", comboRankName(run.combo)))
+	}
 
 	damage := run.baseDamage + run.weaponBonus + run.combo*run.comboBonus
 	notes := make([]string, 0, 3)
 	impact := damageFloater{value: damage, label: "HIT", kind: floaterNormal}
+	if bonus := surgeBonus(run.combo); bonus > 0 {
+		damage += bonus
+		notes = append(notes, fmt.Sprintf("SURGE +%d", bonus))
+	}
 	if run.memoryBonus > 0 && (run.wrongTerms[current.word.Term] || historicallyWeak) {
 		damage += run.memoryBonus
 		delete(run.wrongTerms, current.word.Term)
@@ -851,7 +988,14 @@ func (m Model) correctAnswer(current question) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	hpBefore := enemy.hp
 	killed := m.damageEnemy(damage)
+	run.bestHit = max(run.bestHit, damage)
+	if killed {
+		impact.kind = floaterKill
+		impact.label = "EXECUTE"
+		notes = append([]string{fmt.Sprintf("OVERKILL %d", max(0, damage-hpBefore))}, notes...)
+	}
 	run.addFloater(impact.value, impact.label, impact.kind)
 	run.hitFlash = 4
 	if run.lifesteal > 0 {
@@ -892,6 +1036,8 @@ func (m *Model) lockCombatResult(result string, correct bool) {
 	run.combatLocked = true
 	run.lastResult = result
 	run.lastCorrect = correct
+	run.impactTicks = 0
+	run.hitFlash = max(run.hitFlash, 10)
 	run.holdClock(m.now())
 }
 
@@ -910,6 +1056,9 @@ func (m *Model) clearCombatResult() {
 	run.floaters = nil
 	run.hitFlash = 0
 	run.hurtFlash = 0
+	run.burstFlash = 0
+	run.impactTicks = 0
+	run.comboFlash = 0
 	run.resumeClock(m.now())
 }
 
@@ -954,6 +1103,8 @@ func (m Model) wrongAnswer(current question) (tea.Model, tea.Cmd) {
 
 	run.wrong++
 	run.combo = 0
+	run.momentum = max(0, run.momentum-30)
+	run.comboFlash = 0
 	run.correctSinceSkill = 0
 	run.wrongTerms[current.word.Term] = true
 
@@ -972,6 +1123,7 @@ func (m Model) wrongAnswer(current question) (tea.Model, tea.Cmd) {
 	baseCounter := enemy.counterDamage()
 	damage := max(1, baseCounter-run.counterReduction)
 	result := "MISS"
+	notes := []string{"COMBO LOST", "MOMENTUM -30"}
 	switch {
 	case baseCounter == 0:
 		run.addLog(fmt.Sprintf("MISS %s = %s · 史莱姆没有反击", current.word.Term, current.word.Meaning))
@@ -987,10 +1139,12 @@ func (m Model) wrongAnswer(current question) (tea.Model, tea.Cmd) {
 		run.addLog(fmt.Sprintf("COUNTER -%d HP // MISS %s = %s", damage, current.word.Term, current.word.Meaning))
 		run.addFloater(damage, "COUNTER", floaterCounter)
 		run.hurtFlash = 4
+		notes = append(notes, fmt.Sprintf("COUNTER -%d", damage))
 		result = "COUNTER HIT"
 	}
 
 	run.advanceOnUnlock = true
+	run.lastNotes = notes
 	if run.playerHP == 0 {
 		run.pendingDefeat = true
 		result = "SIGNAL LOST"
@@ -1107,8 +1261,17 @@ func (m Model) useConsumable(id string) (tea.Model, tea.Cmd) {
 	case item.directDamage > 0:
 		run.inventory[id]--
 		damage := min(item.directDamage, maxCombatDamage)
+		hpBefore := run.combat.enemy.hp
 		killed := m.damageEnemy(damage)
-		run.addFloater(damage, "BOMB", floaterBomb)
+		run.bestHit = max(run.bestHit, damage)
+		impactKind := floaterBomb
+		impactLabel := "BOMB"
+		if killed {
+			impactKind = floaterKill
+			impactLabel = "DETONATE"
+			run.addLog(fmt.Sprintf("OVERKILL // 炸弹溢出 %d 点伤害", max(0, damage-hpBefore)))
+		}
+		run.addFloater(damage, impactLabel, impactKind)
 		run.hitFlash = 5
 		run.bagOpen = false
 		run.addLog(fmt.Sprintf("BOMB // 对敌人造成 %d 点伤害", damage))
@@ -1299,7 +1462,32 @@ func (m *Model) settle(outcome runOutcome) {
 	} else if m.run.remaining <= 0 {
 		m.run.remaining = max(0, m.run.endsAt.Sub(now))
 	}
+	if !m.run.settled {
+		m.run.settled = true
+		if m.progress == nil {
+			m.progress = newProgressData()
+		}
+		m.progress.recordRun(m.run.book.ID, outcome, now)
+		m.saveProgress()
+	}
 	m.screen = screenSettlement
+}
+
+func (m Model) replayRun() (tea.Model, tea.Cmd) {
+	if m.run == nil {
+		m.screen = screenSelect
+		return m, nil
+	}
+	bookID := m.run.book.ID
+	for index, book := range m.books {
+		if book.ID == bookID {
+			m.selected = index
+			break
+		}
+	}
+	m.run = nil
+	m.study = nil
+	return m.startRun()
 }
 
 func (r *runState) addLog(line string) {

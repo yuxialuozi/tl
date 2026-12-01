@@ -68,11 +68,12 @@ func (m Model) selectView() string {
 	}
 	menu := panelStyle.Width(width).Render(strings.Join(bookLines, "\n"))
 	stats := m.progress.stats(m.books[m.selected], m.now())
+	history := m.progress.history(m.books[m.selected].ID)
 
 	footerLines := []string{
 		"",
 		textStyle.Render("↑/↓ 或 J/K 选择词书    ENTER 选择模式    L 图鉴    Q 退出"),
-		mutedStyle.Render(fmt.Sprintf("MEMORY  seen %d/%d · due %d · mastered %d", stats.Seen, stats.Total, stats.Due, stats.Mastered)),
+		mutedStyle.Render(fmt.Sprintf("MEMORY  seen %d/%d · due %d · mastered %d · W%d/L%d", stats.Seen, stats.Total, stats.Due, stats.Mastered, history.Victories, history.Defeats)),
 		mutedStyle.Render("完整学习 · 记忆曲线复习 · 15 分钟词汇 Raid"),
 	}
 	if m.progressWarning != "" {
@@ -109,7 +110,7 @@ func (m Model) playingView() string {
 		if m.run.combatLocked {
 			footer = mutedStyle.Render(" ENTER 继续 · P 暂停 · Q 退出")
 		} else {
-			footer = mutedStyle.Render(" ↑↓ 选择 · ENTER 答题 · A-D 快捷 · E 背包 · P 暂停 · Q 退出")
+			footer = mutedStyle.Render(" ↑↓ 选择 · ENTER 答题 · A-D 快捷 · F 爆发 · E 背包 · P 暂停")
 		}
 	} else {
 		footer = mutedStyle.Render(" WASD / ↑↓←→ 移动 · 碰撞怪物开战 · E 背包 · P 暂停 · Q 退出")
@@ -176,17 +177,21 @@ func (m Model) mapPanel() string {
 		lines,
 		mutedStyle.Render(strings.Repeat("─", mapWidth)),
 		textStyle.Render("PLAYER  ")+hpBar(run.playerHP, run.playerMaxHP, 17),
-		textStyle.Render(fmt.Sprintf("COMBO %02d   %s", run.combo, weaponLabel(run))),
+		comboStyle(run.combo).Render(fmt.Sprintf("COMBO %02d %s", run.combo, comboRankName(run.combo))),
+		textStyle.Render("BURST   ")+momentumBar(run.momentum, 17),
 	)
 	return panelStyle.Width(mapWidth + 2).Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) explorePanel(width int) string {
 	run := m.run
+	stats := m.progress.stats(run.book, m.now())
 	lines := []string{
 		accentStyle.Render("SECTOR // EXPLORATION"),
 		textStyle.Render("WASD 移动 · 碰到怪物进入战斗"),
 		textStyle.Render("HP ") + hpBar(run.playerHP, run.playerMaxHP, 16) + textStyle.Render(fmt.Sprintf(" %d/%d", run.playerHP, run.playerMaxHP)),
+		textStyle.Render("MOMENTUM ") + momentumBar(run.momentum, 16) + momentumSuffix(run),
+		textStyle.Render(fmt.Sprintf("SRS      %d/%d seen · %d due", stats.Seen, stats.Total, stats.Due)),
 		textStyle.Render("WEAPON   ") + textStyle.Render(weaponLabel(run)),
 		textStyle.Render("PASSIVE  ") + mutedStyle.Render(clipPlain(passiveSummary(run), max(12, width-12))),
 		textStyle.Render("[E] 背包  ") + mutedStyle.Render(consumableSummary(run)),
@@ -210,10 +215,15 @@ func (m Model) battlePanel(width int) string {
 	if run.combatLocked {
 		return m.resultPanel(width)
 	}
+	surgeIn := comboSurgeEvery - run.combo%comboSurgeEvery
+	nextSurge := surgeBonus(run.combo+surgeIn) - surgeBonus(run.combo)
+	comboLine := fmt.Sprintf("COMBO %02d · %s · %dHIT +%d", run.combo, comboRankName(run.combo), surgeIn, nextSurge)
+	comboLine = clipPlain(comboLine, max(12, width-2))
 	lines := []string{
 		accentStyle.Render("TARGET LOCK // 选择中文释义"),
 		playerHealthLine(run, 18),
-		textStyle.Render(fmt.Sprintf("COMBO %02d · %s · %s", run.combo, weaponLabel(run), questionSourceLabel(run.questionSource))),
+		textStyle.Render("MOMENTUM  ") + momentumBar(run.momentum, 18) + momentumSuffix(run),
+		comboStyle(run.combo).Render(comboLine),
 		"",
 		wordHeaderLine(run.question.word),
 	}
@@ -254,29 +264,44 @@ func (m Model) resultPanel(width int) string {
 	if run.lastCorrect {
 		resultStyle = damageStyle
 	}
-	resultLine := fmt.Sprintf("%s // COMBO %02d", run.lastResult, run.combo)
-	summary := strings.Join(run.lastNotes, " · ")
-	if floater, ok := run.latestFloater(); ok && floater.value > 0 {
+	floater, hasFloater := run.latestFloater()
+	if hasFloater {
+		resultStyle = floaterStyle(floater.kind)
+	}
+	if !hasFloater {
+		if strings.Contains(run.lastResult, "BURST") {
+			resultStyle = burstStyle
+		} else if strings.Contains(run.lastResult, "EXECUTION") {
+			resultStyle = executeStyle
+		}
+	}
+	resultLine := fmt.Sprintf("▶ %s // x%02d %s", run.lastResult, run.combo, comboRankName(run.combo))
+	resultLine = clipPlain(resultLine, max(16, width-2))
+	notes := strings.Join(run.lastNotes, " · ")
+	summary := mutedStyle.Render(clipPlain(notes, max(16, width-2)))
+	if hasFloater && floater.value > 0 {
 		label := floater.label
 		if label == "" || label == "HIT" {
 			label = "DAMAGE"
 		}
-		damage := fmt.Sprintf("%s %03d", label, floater.value)
+		damageText := fmt.Sprintf("%s %03d", label, floater.value)
 		if floater.value >= maxCombatDamage {
-			damage += " MAX"
+			damageText += " MAX"
 		}
-		if summary != "" {
-			damage += " · " + summary
+		damage := floaterStyle(floater.kind).Render(damageText)
+		noteWidth := max(8, width-len(damageText)-5)
+		if notes != "" {
+			summary = damage + mutedStyle.Render(" · "+clipPlain(notes, noteWidth))
+		} else {
+			summary = damage
 		}
-		summary = damage
-	}
-	if summary == "" {
+	} else if notes == "" {
 		summary = "READ THE CARD // PRESS ENTER"
 	}
 	lines := []string{
 		resultStyle.Render(resultLine),
 		playerHealthLine(run, 18),
-		mutedStyle.Render(clipPlain(summary, max(16, width-2))),
+		summary,
 		"",
 		wordHeaderLine(word),
 		mutedStyle.Render(word.Phonetic),
@@ -296,7 +321,7 @@ func (m Model) resultPanel(width int) string {
 		lines = append(lines, wrappedLimited("- "+example, max(16, width-4), 2, textStyle)...)
 	}
 	if run.pendingKill && run.lastLoot != "" {
-		lines = append(lines, warnStyle.Render("LOOT // "+clipPlain(run.lastLoot, max(16, width-2))))
+		lines = append(lines, warnStyle.Render("LOOT // "+clipPlain(run.lastLoot, max(12, width-10))))
 	}
 	entry := m.progress.storedWord(run.book.ID, word.Term)
 	lines = append(lines, mutedStyle.Render(clipPlain("SRS // "+wordStatus(entry, m.now())+" · "+dueLabel(entry, m.now()), max(16, width-2))))
@@ -305,7 +330,20 @@ func (m Model) resultPanel(width int) string {
 		"",
 		accentStyle.Render("ENTER 继续   P 暂停"),
 	)
-	return panelStyle.Width(width + 2).Render(strings.Join(lines, "\n"))
+	panel := panelStyle
+	if hasFloater {
+		switch floater.kind {
+		case floaterKill:
+			panel = panelExecuteStyle
+		case floaterBurst:
+			panel = panelBurstStyle
+		case floaterCrit, floaterCounter:
+			panel = panelHitStyle
+		case floaterHeal:
+			panel = panelStyle.BorderForeground(heal)
+		}
+	}
+	return panel.Width(width + 2).Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) skillPanel(width int) string {
@@ -480,6 +518,7 @@ func (m Model) settlementView() string {
 		accuracy = float64(run.correct) / float64(total) * 100
 	}
 	stats := m.progress.stats(run.book, m.now())
+	history := m.progress.history(run.book.ID)
 	const boxInner = 46
 	boxTitle := "RUN COMPLETE // " + string(run.outcome)
 	lines := []string{
@@ -490,18 +529,20 @@ func (m Model) settlementView() string {
 		accentStyle.Render(subtitle),
 		"",
 		textStyle.Render("ARCHIVE      " + run.book.Name),
+		textStyle.Render(fmt.Sprintf("BOOK RECORD  %dW / %dL · LAST %s", history.Victories, history.Defeats, lastOutcomeLabel(history.LastOutcome))),
 		textStyle.Render(fmt.Sprintf("ENEMIES      %d", run.kills)),
 		textStyle.Render(fmt.Sprintf("CORRECT      %d", run.correct)),
 		textStyle.Render(fmt.Sprintf("WRONG        %d", run.wrong)),
 		textStyle.Render(fmt.Sprintf("ACCURACY     %.1f%%", accuracy)),
-		textStyle.Render(fmt.Sprintf("MAX COMBO    %d", run.maxCombo)),
+		textStyle.Render(fmt.Sprintf("MAX COMBO    %d · BEST HIT %d", run.maxCombo, run.bestHit)),
 		textStyle.Render("WEAPON       " + weaponLabel(run)),
 		textStyle.Render(fmt.Sprintf("LOOT         %d items", len(run.loot))),
+		textStyle.Render(fmt.Sprintf("BURSTS       %d", run.bursts)),
 		textStyle.Render(fmt.Sprintf("ARCHIVE      %d/%d words seen · %d mastered", stats.Seen, stats.Total, stats.Mastered)),
 		textStyle.Render(fmt.Sprintf("SRS DUE      %d words", stats.Due)),
 		textStyle.Render("ELAPSED      " + formatElapsed(run.elapsed)),
 		"",
-		mutedStyle.Render("ENTER 返回词书选择    Q 退出"),
+		mutedStyle.Render("ENTER / R 再来一轮（同词书）    ESC 返回词书选择    Q 退出"),
 	}
 	return panelStyle.Width(min(76, max(62, m.width-8))).Render(strings.Join(lines, "\n"))
 }
@@ -677,6 +718,65 @@ func hpBar(value, maximum, width int) string {
 		mutedStyle.Render(strings.Repeat("░", width-filled))
 }
 
+func momentumBar(value, width int) string {
+	filled := min(width, max(0, int(math.Round(float64(value)/float64(maxMomentum)*float64(width)))))
+	style := accentStyle
+	if value >= maxMomentum {
+		style = burstStyle
+	}
+	return style.Render(strings.Repeat("◆", filled)) + mutedStyle.Render(strings.Repeat("◇", width-filled))
+}
+
+func momentumSuffix(run *runState) string {
+	if run.momentum >= maxMomentum {
+		if !run.inCombat {
+			return burstStyle.Render("  CHARGED")
+		}
+		return burstStyle.Render(fmt.Sprintf("  [F] %d", burstDamage(run)))
+	}
+	return mutedStyle.Render(fmt.Sprintf("  %d/%d", run.momentum, maxMomentum))
+}
+
+func comboRankName(combo int) string {
+	switch {
+	case combo >= 20:
+		return "LEXICAL STORM"
+	case combo >= 15:
+		return "OVERDRIVE"
+	case combo >= 10:
+		return "SURGE II"
+	case combo >= 5:
+		return "SURGE I"
+	case combo >= 3:
+		return "FLOW"
+	default:
+		return "READY"
+	}
+}
+
+func comboStyle(combo int) lipgloss.Style {
+	switch {
+	case combo >= 15:
+		return executeStyle
+	case combo >= 10:
+		return burstStyle
+	case combo >= 5:
+		return warnStyle
+	case combo >= 3:
+		return damageStyle
+	default:
+		return mutedStyle
+	}
+}
+
+func activeComboStyle(run *runState) lipgloss.Style {
+	style := comboStyle(run.combo)
+	if run.comboFlash > 0 {
+		style = style.Bold(true).Underline(true)
+	}
+	return style
+}
+
 func shieldLabel(enabled bool) string {
 	if enabled {
 		return accentStyle.Render("ON")
@@ -698,4 +798,17 @@ func formatElapsed(duration time.Duration) string {
 	}
 	seconds := int(duration.Seconds())
 	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
+}
+
+func lastOutcomeLabel(outcome runOutcome) string {
+	switch outcome {
+	case outcomeVictory:
+		return "WIN"
+	case outcomeTimeout:
+		return "TIMEOUT"
+	case outcomeDefeat:
+		return "LOSS"
+	default:
+		return "NONE"
+	}
 }

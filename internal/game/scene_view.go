@@ -15,6 +15,9 @@ func (m Model) encounterPanel() string {
 	if run.hitFlash > 0 {
 		style = style.Bold(true).Underline(true)
 	}
+	if run.pendingKill {
+		style = executeStyle
+	}
 
 	lines := []string{
 		titleStyle.Render("FIRST PERSON // ENCOUNTER"),
@@ -23,15 +26,28 @@ func (m Model) encounterPanel() string {
 		textStyle.Render(shortEnemyStatus(run.combat)),
 		"",
 	}
-	shake := ""
-	if run.hitFlash > 0 && run.hitFlash%2 == 1 {
-		shake = " "
+	if run.burstFlash > 0 {
+		banner := "▚ LEXICON BURST ▞"
+		if run.impactTicks%2 == 0 {
+			banner = "▞ LEXICON BURST ▚"
+		}
+		lines = append(lines, burstStyle.Render(banner))
 	}
-	for _, line := range monsterArt(enemy.kind) {
-		lines = append(lines, shake+style.Render(line))
+	shake := impactShake(run)
+	sparks := impactSparks(run)
+	art := monsterArt(enemy.kind)
+	if run.pendingKill {
+		for index, line := range art {
+			line = strings.ReplaceAll(line, "o o", "x x")
+			line = strings.ReplaceAll(line, "O O", "X X")
+			art[index] = line
+		}
+	}
+	for _, line := range art {
+		lines = append(lines, style.Render(shake+line+sparks))
 	}
 	if run.combo >= 3 {
-		lines = append(lines, warnStyle.Render(fmt.Sprintf("COMBO x%d // DAMAGE SURGE", run.combo)))
+		lines = append(lines, activeComboStyle(run).Render(fmt.Sprintf("COMBO x%d // %s", run.combo, comboRankName(run.combo))))
 	}
 	if floater, ok := run.latestFloater(); ok {
 		lines = append(lines, renderImpact(floater)...)
@@ -42,6 +58,10 @@ func (m Model) encounterPanel() string {
 
 	panel := panelStyle.Width(mapWidth + 2)
 	switch {
+	case run.pendingKill:
+		panel = panelExecuteStyle.Width(mapWidth + 2)
+	case run.burstFlash > 0:
+		panel = panelBurstStyle.Width(mapWidth + 2)
 	case run.hurtFlash > 0:
 		panel = panelHurtStyle.Width(mapWidth + 2)
 	case run.hitFlash > 0:
@@ -87,6 +107,9 @@ func (m Model) bagPanel(width int) string {
 
 func shortEnemyStatus(combat *combatState) string {
 	enemy := combat.enemy
+	if enemy.hp <= 0 {
+		return "TARGET ERASED // SIGNAL ZERO"
+	}
 	status := "NO COUNTER"
 	switch enemy.kind {
 	case skeletonKind:
