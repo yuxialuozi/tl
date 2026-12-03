@@ -40,7 +40,7 @@ To publish a new version:
 
 1. Bump `version` in `firefox-extension/manifest.json` and build the new XPI.
 2. Upload it to addons.mozilla.org and wait for signing/review.
-3. Open the approved add-on file and copy its direct AMO XPI download URL.
+3. Open the approved add-on file, copy its direct AMO XPI download URL, and verify that URL returns HTTP 200 with a downloadable signed XPI.
 4. Update `version` and `update_link` in the repository-root `update.json`; the version must exactly match the XPI manifest.
 5. Commit and push to the branch served by GitHub Pages.
 6. Verify `https://yuxialuozi.github.io/tl/update.json` returns the new JSON, then use **Check for updates** in `about:addons`.
