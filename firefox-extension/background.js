@@ -12,9 +12,10 @@ Rules:
 
 const VOCABULARY_SYSTEM_PROMPT = `You are a concise English learner's dictionary.
 Return only one valid JSON object with this exact shape:
-{"word":"keyring","part_of_speech":"noun","category":"Computing","definition":"A system that securely stores passwords and other secret information.","chinese":"密钥环，用于安全存储密码、密钥等敏感信息。","examples":["The application stores the password in the keyring.","Linux uses a keyring to manage credentials."]}
+{"word":"keyring","phonetic":"/ˈkiːrɪŋ/","part_of_speech":"noun","category":"Computing","definition":"A system that securely stores passwords and other secret information.","chinese":"密钥环，用于安全存储密码、密钥等敏感信息。","examples":["The application stores the password in the keyring.","Linux uses a keyring to manage credentials."]}
 
 Rules:
+- phonetic must be the standard IPA pronunciation wrapped in forward slashes.
 - definition must be simple, natural English that an intermediate learner can understand.
 - chinese must be a concise Simplified Chinese meaning, not an explanation.
 - examples must contain exactly two natural English sentences.
@@ -156,6 +157,7 @@ async function requestCompletion(settings, systemPrompt, userPrompt) {
 function parseVocabulary(content, input) {
   const decoded = JSON.parse(extractJSONObject(content));
   const word = String(decoded.word || input).trim();
+  const phonetic = String(decoded.phonetic || "").trim();
   const partOfSpeech = String(decoded.part_of_speech || "").trim();
   const category = String(decoded.category || "").trim();
   const definition = String(decoded.definition || "").trim();
@@ -171,7 +173,7 @@ function parseVocabulary(content, input) {
     throw new Error("模型返回的例句不足两个");
   }
 
-  return { word, partOfSpeech, category, definition, chinese, examples };
+  return { word, phonetic, partOfSpeech, category, definition, chinese, examples };
 }
 
 function parseTranslation(content) {

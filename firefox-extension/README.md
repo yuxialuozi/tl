@@ -10,9 +10,10 @@ A small Firefox add-on for translating selected English or Chinese text with the
 
 - Select text on any page to show a small floating **译** button.
 - Click the button to translate in place.
-- A single English word uses the dictionary layout: word, part of speech, definition, Chinese meaning, and two examples.
+- A single English word uses the dictionary layout: word, IPA phonetic, part of speech, definition, Chinese meaning, and two examples.
 - Bidirectional translation: English sentences become Chinese, and Chinese text becomes English.
 - The popup title shows the active direction, such as `English → 中文` or `中文 → English`.
+- Failed requests show a **重试** button that runs the same lookup again.
 - Translation runs in the extension background, so the API key is not exposed to web pages.
 - Uses structured JSON output and the same translation prompt as `tl`.
 
@@ -24,6 +25,35 @@ A small Firefox add-on for translating selected English or Chinese text with the
 4. Open the extension settings and enter your API key.
 
 The temporary add-on is removed when Firefox restarts. Reload it from the same page after restarting.
+
+## Automatic updates
+
+The manifest points Firefox at the GitHub Pages update manifest:
+
+```text
+https://yuxialuozi.github.io/tl/update.json
+```
+
+`update.json` uses the Firefox update manifest format and currently points at the reviewed AMO-signed `0.1.0` XPI. Firefox will only update when the published `version` is greater than the installed version and the update manifest is publicly reachable over HTTPS.
+
+To publish a new version:
+
+1. Bump `version` in `firefox-extension/manifest.json` and build the new XPI.
+2. Upload it to addons.mozilla.org and wait for signing/review.
+3. Open the approved add-on file and copy its direct AMO XPI download URL.
+4. Update `version` and `update_link` in the repository-root `update.json`; the version must exactly match the XPI manifest.
+5. Commit and push to the branch served by GitHub Pages.
+6. Verify `https://yuxialuozi.github.io/tl/update.json` returns the new JSON, then use **Check for updates** in `about:addons`.
+
+Keep the Gecko add-on ID `tl@yuxialuozi.github.io` unchanged. `update_link` must be a signed XPI. Listed AMO add-ons are normally updated by AMO itself; the custom `update_url` is also suitable for signed self-distributed or unlisted builds.
+
+## Release notes
+
+### 0.1.1
+
+- Show IPA phonetics for single English words.
+- Add a retry button to error cards.
+- Add GitHub Pages automatic update configuration.
 
 ## Default configuration
 
@@ -69,4 +99,5 @@ content.js      selection detection and floating translation card
 options.html    settings interface
 options.js      settings persistence and host permissions
 options.css     settings styling
+../update.json  GitHub Pages automatic update manifest
 ```

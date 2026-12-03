@@ -24,9 +24,11 @@ Features:
 
 - **English → Chinese**: select an English sentence or paragraph.
 - **Chinese → English**: select Chinese text.
-- **Single English word**: shows the same dictionary layout as the CLI, including part of speech, definition, Chinese meaning, and two examples.
+- **Single English word**: shows pronunciation, part of speech, definition, Chinese meaning, and two examples.
 - Uses the configured OpenAI-compatible endpoint, model, timeout, and non-thinking mode.
 - The API key stays in Firefox extension local storage and is never exposed to web pages.
+- Failed lookups show a **重试** button without reselecting the text.
+- The extension checks the GitHub Pages update manifest at `https://yuxialuozi.github.io/tl/update.json` for signed releases.
 
 Install the development build:
 

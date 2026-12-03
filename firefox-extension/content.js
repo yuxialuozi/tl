@@ -105,6 +105,12 @@
       font-size: 16px;
       font-weight: 700;
     }
+    .tl-phonetic {
+      margin-left: 4px;
+      color: #57606a;
+      font-size: 13px;
+      font-weight: 500;
+    }
     .tl-section + .tl-section {
       margin-top: 15px;
     }
@@ -140,16 +146,27 @@
       border-radius: 50%;
       animation: tl-spin 0.8s linear infinite;
     }
-    .tl-open-options {
+    .tl-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
       margin-top: 10px;
+    }
+    .tl-retry,
+    .tl-open-options {
       padding: 5px 10px;
-      border: 1px solid #b42318;
+      border: 1px solid currentColor;
       border-radius: 6px;
       background: transparent;
-      color: #b42318;
       font: inherit;
       font-size: 12px;
       cursor: pointer;
+    }
+    .tl-retry {
+      color: #1976d2;
+    }
+    .tl-open-options {
+      color: #b42318;
     }
     @keyframes tl-spin {
       to { transform: rotate(360deg); }
@@ -179,6 +196,9 @@
       .tl-word-header {
         color: #e6edf3;
       }
+      .tl-phonetic {
+        color: #8b949e;
+      }
       .tl-heading {
         color: #58a6ff;
       }
@@ -189,8 +209,10 @@
         border-color: #30363d;
         border-top-color: #58a6ff;
       }
+      .tl-retry {
+        color: #58a6ff;
+      }
       .tl-open-options {
-        border-color: #ff7b72;
         color: #ff7b72;
       }
     }
@@ -304,11 +326,20 @@
     const wrapper = document.createElement("div");
     const wordHeader = document.createElement("div");
     wordHeader.className = "tl-word-header";
-    const parts = [vocabulary.word, vocabulary.partOfSpeech];
+    const word = document.createElement("span");
+    word.textContent = vocabulary.word;
+    wordHeader.appendChild(word);
+    if (vocabulary.phonetic) {
+      const phonetic = document.createElement("span");
+      phonetic.className = "tl-phonetic";
+      phonetic.textContent = vocabulary.phonetic;
+      wordHeader.append(" ", phonetic);
+    }
+    const parts = [vocabulary.partOfSpeech];
     if (vocabulary.category) {
       parts.push(vocabulary.category);
     }
-    wordHeader.textContent = parts.join(" · ");
+    wordHeader.append(` · ${parts.join(" · ")}`);
     wrapper.append(wordHeader, section("Definition", vocabulary.definition), section("中文", vocabulary.chinese));
 
     const examples = document.createElement("div");
@@ -363,10 +394,20 @@
     showPanel(rect, renderTranslation(result));
   }
 
-  function showError(rect, message, needsSettings) {
+  function showError(rect, message, needsSettings, onRetry) {
     title.textContent = "tl · 出错";
     const content = document.createElement("div");
     content.textContent = message;
+    const actions = document.createElement("div");
+    actions.className = "tl-actions";
+    if (onRetry) {
+      const retryButton = document.createElement("button");
+      retryButton.className = "tl-retry";
+      retryButton.type = "button";
+      retryButton.textContent = "重试";
+      retryButton.addEventListener("click", onRetry);
+      actions.appendChild(retryButton);
+    }
     if (needsSettings) {
       const settingsButton = document.createElement("button");
       settingsButton.className = "tl-open-options";
@@ -375,10 +416,34 @@
       settingsButton.addEventListener("click", () => {
         browser.runtime.sendMessage({ type: "tl-open-options" });
       });
-      content.appendChild(document.createElement("br"));
-      content.appendChild(settingsButton);
+      actions.appendChild(settingsButton);
+    }
+    if (actions.childElementCount > 0) {
+      content.appendChild(actions);
     }
     showPanel(rect, content, true);
+  }
+
+  async function translate(text, rect) {
+    if (!text || !rect) {
+      return;
+    }
+    showLoading(rect);
+    try {
+      const result = await browser.runtime.sendMessage({ type: "tl-translate", text });
+      if (result?.ok) {
+        showResult(rect, result);
+      } else {
+        showError(
+          rect,
+          result?.error || "翻译失败，请稍后重试。",
+          Boolean(result?.needsSettings),
+          () => translate(text, rect),
+        );
+      }
+    } catch (error) {
+      showError(rect, `扩展通信失败：${error?.message || error}`, false, () => translate(text, rect));
+    }
   }
 
   function selectionInfo() {
@@ -446,22 +511,7 @@
   icon.addEventListener("click", async (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const text = selectionText;
-    const rect = anchorRect;
-    if (!text || !rect) {
-      return;
-    }
-    showLoading(rect);
-    try {
-      const result = await browser.runtime.sendMessage({ type: "tl-translate", text });
-      if (result?.ok) {
-        showResult(rect, result);
-      } else {
-        showError(rect, result?.error || "翻译失败，请稍后重试。", Boolean(result?.needsSettings));
-      }
-    } catch (error) {
-      showError(rect, `扩展通信失败：${error?.message || error}`, false);
-    }
+    await translate(selectionText, anchorRect);
   });
 
   close.addEventListener("click", (event) => {
