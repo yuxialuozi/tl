@@ -34,7 +34,7 @@ The manifest points Firefox at the GitHub Pages update manifest:
 https://yuxialuozi.github.io/tl/update.json
 ```
 
-`update.json` uses the Firefox update manifest format and currently points at the reviewed AMO-signed `0.1.0` XPI. Firefox will only update when the published `version` is greater than the installed version and the update manifest is publicly reachable over HTTPS.
+`update.json` uses the Firefox update manifest format and currently points at the AMO-signed `0.1.1` XPI. Firefox will only update when the published `version` is greater than the installed version and the update manifest is publicly reachable over HTTPS.
 
 To publish a new version:
 
